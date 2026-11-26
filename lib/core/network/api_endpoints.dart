@@ -76,6 +76,8 @@ abstract final class ApiEndpoints {
   static const devices = '/devices';
   static String device(String deviceId) => '/devices/$deviceId';
   static const notifications = '/notifications';
+  static const notificationsUnreadCount = '/notifications/unread-count';
+  static const notificationsReadAll = '/notifications/read-all';
   static String notificationRead(String notificationId) =>
       '/notifications/$notificationId/read';
   static const notificationPreferences = '/notification-preferences';
@@ -91,6 +93,8 @@ abstract final class ApiEndpoints {
   static const supportFaqs = '/support/faqs';
   static const supportTickets = '/support/tickets';
   static String supportTicket(String ticketId) => '/support/tickets/$ticketId';
+  static String supportTicketMessages(String ticketId) =>
+      '/support/tickets/$ticketId/messages';
 
   static const accountDeletionRequest = '/account/deletion-request';
   static const accountExportStatus = '/account/export-status';

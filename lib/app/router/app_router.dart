@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../dev/presentation/developer_tools_view.dart';
 import '../../features/auth/domain/legal.dart';
 import '../../features/auth/presentation/viewmodels/session_view_model.dart';
 import '../../features/auth/presentation/views/legal_view.dart';
@@ -16,28 +15,25 @@ import '../../features/discovery/presentation/views/discover_view.dart';
 import '../../features/matches/presentation/views/matches_view.dart';
 import '../../features/onboarding/presentation/views/onboarding_view.dart';
 import '../../features/settings/presentation/views/me_view.dart';
-import '../config/app_config.dart';
 import 'home_shell.dart';
 import 'route_guards.dart';
 import 'route_names.dart';
 
-final _rootNavigatorKey = GlobalKey<NavigatorState>();
+final rootNavigatorKey = GlobalKey<NavigatorState>();
 
 final routerProvider = Provider<GoRouter>((ref) {
-  final config = ref.watch(appConfigProvider);
   final sessionChanges = ValueNotifier<int>(0);
   ref
     ..listen(sessionViewModelProvider, (_, _) => sessionChanges.value++)
     ..onDispose(sessionChanges.dispose);
 
   final router = GoRouter(
-    navigatorKey: _rootNavigatorKey,
+    navigatorKey: rootNavigatorKey,
     initialLocation: RoutePaths.splash,
     refreshListenable: sessionChanges,
     redirect: (context, state) => redirectFor(
       session: ref.read(sessionViewModelProvider),
       location: state.matchedLocation,
-      developerToolsEnabled: config.showDeveloperTools,
     ),
     routes: [
       GoRoute(path: RoutePaths.splash, builder: (_, _) => const SplashView()),
@@ -57,7 +53,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '${RoutePaths.calls}/:callId',
-        parentNavigatorKey: _rootNavigatorKey,
+        parentNavigatorKey: rootNavigatorKey,
         builder: (_, state) =>
             CallView(callId: state.pathParameters['callId']!),
       ),
@@ -88,7 +84,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                 routes: [
                   GoRoute(
                     path: ':conversationId',
-                    parentNavigatorKey: _rootNavigatorKey,
+                    parentNavigatorKey: rootNavigatorKey,
                     builder: (_, state) => ConversationView(
                       conversationId: state.pathParameters['conversationId']!,
                     ),
@@ -102,13 +98,6 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: RoutePaths.me,
                 builder: (_, _) => const MeView(),
-                routes: [
-                  GoRoute(
-                    path: 'developer',
-                    parentNavigatorKey: _rootNavigatorKey,
-                    builder: (_, _) => const DeveloperToolsView(),
-                  ),
-                ],
               ),
             ],
           ),

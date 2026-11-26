@@ -206,6 +206,16 @@ class _RealtimeBinderState extends ConsumerState<RealtimeBinder>
       );
       return;
     }
+    if (id.startsWith('ticket:')) {
+      ref.read(routerProvider).go(RoutePaths.me);
+      return;
+    }
+    if (id == 'matches' || id == 'matches_received' || id == 'profile_verify') {
+      ref.read(routerProvider).go(
+        id == 'profile_verify' ? RoutePaths.me : RoutePaths.matches,
+      );
+      return;
+    }
     ref.read(routerProvider).go(RoutePaths.conversation(id));
   }
 
@@ -344,6 +354,26 @@ class _RealtimeBinderState extends ConsumerState<RealtimeBinder>
             );
           }
         }
+      case NotificationArrived(:final notification):
+        final title = notification.title.trim().isEmpty
+            ? 'Notification'
+            : notification.title;
+        final body = notification.body.trim().isEmpty
+            ? 'You have a new update'
+            : notification.body;
+        if (_isForeground) {
+          showTopSnackBar(context, body);
+        }
+        final payload = notification.conversationId ??
+            (notification.ticketId != null
+                ? 'ticket:${notification.ticketId}'
+                : notification.destination);
+        _notify(
+          id: notification.id.hashCode & 0x7fffffff,
+          title: title,
+          body: body,
+          payload: payload,
+        );
       case CallAccepted():
       case MessagesRead():
       case TypingChanged():

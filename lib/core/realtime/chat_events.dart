@@ -1,5 +1,6 @@
 import '../../features/calls/domain/entities/call.dart';
 import '../../features/chat/domain/entities/chat.dart';
+import '../../features/platform/domain/platform_models.dart';
 
 sealed class ChatEvent {
   const ChatEvent();
@@ -133,4 +134,10 @@ class CallBusy extends ChatEvent {
   const CallBusy(this.call);
 
   final CallSession call;
+}
+
+class NotificationArrived extends ChatEvent {
+  const NotificationArrived(this.notification);
+
+  final InboxNotification notification;
 }

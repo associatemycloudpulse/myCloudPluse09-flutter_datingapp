@@ -11,7 +11,7 @@ if (googleServicesFile.exists()) {
 }
 
 android {
-    namespace = "com.example.datingcloud"
+    namespace = "com.datingcloud.app"
     // Agora + permission_handler require a modern compileSdk.
     compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion

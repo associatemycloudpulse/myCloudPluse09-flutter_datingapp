@@ -16,6 +16,9 @@ import '../viewmodels/sign_in_view_model.dart';
 class SignInView extends ConsumerStatefulWidget {
   const SignInView({super.key});
 
+  /// Flip to `true` to show email + Google buttons again (logic kept).
+  static const showEmailAndGoogleLogin = false;
+
   @override
   ConsumerState<SignInView> createState() => _SignInViewState();
 }
@@ -262,7 +265,7 @@ class _SignInViewState extends ConsumerState<SignInView> {
                           : 'Next',
                     ),
             ),
-            if (!isOtp && !isEmail) ...[
+            if (SignInView.showEmailAndGoogleLogin && !isOtp && !isEmail) ...[
               const SizedBox(height: AppSpacing.md),
               TextButton(
                 onPressed: state.isSubmitting ? null : viewModel.useEmail,

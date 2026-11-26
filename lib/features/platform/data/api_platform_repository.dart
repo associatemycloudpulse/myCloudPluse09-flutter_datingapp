@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
@@ -15,6 +16,7 @@ class ApiPlatformRepository implements PlatformRepository {
 
   final ApiClient _client;
   static const _deviceIdKey = 'dating_cloud_device_id';
+  static const _uuid = Uuid();
 
   @override
   Future<List<LikedPerson>> likesReceived() async => _likes(
@@ -85,23 +87,50 @@ class ApiPlatformRepository implements PlatformRepository {
     );
   }
 
+  static Map<String, String> _stringMap(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, String>{};
+    for (final entry in raw.entries) {
+      final value = entry.value;
+      if (value == null) continue;
+      out[entry.key.toString()] = value.toString();
+    }
+    return out;
+  }
+
+  static InboxNotification inboxFromJson(Json json) => InboxNotification(
+    id: json.req<String>('id'),
+    title: json.opt<String>('title') ?? '',
+    body: json.opt<String>('body') ?? '',
+    type: json.opt<String>('type') ?? 'SYSTEM',
+    data: _stringMap(json['data']),
+    createdAt: json.reqDate('createdAt'),
+    readAt: json.optDate('readAt'),
+  );
+
   @override
   Future<List<InboxNotification>> notifications() async => [
     for (final json in asJsonList(
       asJson(await _client.get(ApiEndpoints.notifications))['items'],
     ))
-      InboxNotification(
-        id: json.req<String>('id'),
-        title: json.req<String>('title'),
-        body: json.req<String>('body'),
-        createdAt: json.reqDate('createdAt'),
-        readAt: json.optDate('readAt'),
-      ),
+      inboxFromJson(json),
   ];
+
+  @override
+  Future<int> unreadNotificationCount() async {
+    final json = asJson(await _client.get(ApiEndpoints.notificationsUnreadCount));
+    return json.opt<num>('count')?.toInt() ?? 0;
+  }
 
   @override
   Future<void> markNotificationRead(String notificationId) async {
     await _client.post(ApiEndpoints.notificationRead(notificationId));
+  }
+
+  @override
+  Future<int> markAllNotificationsRead() async {
+    final json = asJson(await _client.post(ApiEndpoints.notificationsReadAll));
+    return json.opt<num>('updated')?.toInt() ?? 0;
   }
 
   NotificationPreferences _prefs(Json json) => NotificationPreferences(
@@ -175,9 +204,7 @@ class ApiPlatformRepository implements PlatformRepository {
   @override
   Future<List<FaqItem>> faqs() async => [
     for (final json in asJsonList(
-      asJson(
-        await _client.get(ApiEndpoints.supportFaqs, ),
-      )['items'],
+      asJson(await _client.get(ApiEndpoints.supportFaqs))['items'],
     ))
       FaqItem(
         id: json.req<String>('id'),
@@ -187,38 +214,120 @@ class ApiPlatformRepository implements PlatformRepository {
       ),
   ];
 
+  SupportTicketMessage _ticketMessage(Json json) => SupportTicketMessage(
+    id: json.req<String>('id'),
+    author: json.req<String>('author'),
+    body: json.req<String>('body'),
+    createdAt: json.reqDate('createdAt'),
+  );
+
+  SupportTicket _ticket(Json json) => SupportTicket(
+    id: json.req<String>('id'),
+    category: json.req<String>('category'),
+    subject: json.req<String>('subject'),
+    status: json.req<String>('status'),
+    contactName: json.opt<String>('contactName'),
+    contactEmail: json.opt<String>('contactEmail'),
+    createdAt: json.reqDate('createdAt'),
+    messages: [
+      for (final message in asJsonList(json['messages'] ?? const []))
+        _ticketMessage(message),
+    ],
+  );
+
+  SupportTicketSummary _ticketSummary(Json json) => SupportTicketSummary(
+    id: json.req<String>('id'),
+    category: json.req<String>('category'),
+    subject: json.req<String>('subject'),
+    status: json.req<String>('status'),
+    contactName: json.opt<String>('contactName'),
+    contactEmail: json.opt<String>('contactEmail'),
+    messageCount: json.opt<num>('messageCount')?.toInt() ?? 0,
+    lastMessageAt: json.optDate('lastMessageAt'),
+    lastMessageAuthor: json.opt<String>('lastMessageAuthor'),
+    lastMessagePreview: json.opt<String>('lastMessagePreview'),
+    createdAt: json.reqDate('createdAt'),
+  );
+
   @override
-  Future<SupportTicketCreated> createTicket({
+  Future<List<SupportTicketSummary>> supportTickets() async => [
+    for (final json in asJsonList(
+      asJson(await _client.get(ApiEndpoints.supportTickets))['items'],
+    ))
+      _ticketSummary(json),
+  ];
+
+  @override
+  Future<SupportTicket> supportTicket(String ticketId) async =>
+      _ticket(asJson(await _client.get(ApiEndpoints.supportTicket(ticketId))));
+
+  @override
+  Future<SupportTicket> createTicket({
     required String category,
     required String subject,
     required String message,
+    String? name,
+    String? email,
   }) async {
     final json = asJson(
       await _client.post(
         ApiEndpoints.supportTickets,
-        body: {'category': category, 'subject': subject, 'message': message},
+        idempotencyKey: _uuid.v4(),
+        body: {
+          'category': category,
+          'subject': subject.trim(),
+          'message': message.trim(),
+          if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+          if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+        },
       ),
     );
-    return SupportTicketCreated(
-      id: json.req<String>('id'),
-      subject: json.req<String>('subject'),
-    );
+    return _ticket(json);
   }
 
   @override
-  Future<DeletionSchedule> requestDeletion({String? reason}) async {
+  Future<SupportTicket> replyToTicket({
+    required String ticketId,
+    required String body,
+  }) async {
+    final json = asJson(
+      await _client.post(
+        ApiEndpoints.supportTicketMessages(ticketId),
+        idempotencyKey: _uuid.v4(),
+        body: {'body': body.trim()},
+      ),
+    );
+    return _ticket(json);
+  }
+
+  @override
+  Future<DeletionSchedule> requestDeletion({
+    String? reason,
+    String? feedback,
+  }) async {
+    final trimmedReason = reason?.trim() ?? '';
+    final trimmedFeedback = feedback?.trim() ?? '';
     final json = asJson(
       await _client.post(
         ApiEndpoints.accountDeletionRequest,
         body: {
           'confirm': true,
-          if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+          if (trimmedReason.isNotEmpty)
+            'reason': trimmedReason.length > 100
+                ? trimmedReason.substring(0, 100)
+                : trimmedReason,
+          if (trimmedFeedback.isNotEmpty)
+            'feedback': trimmedFeedback.length > 1000
+                ? trimmedFeedback.substring(0, 1000)
+                : trimmedFeedback,
         },
       ),
     );
     return DeletionSchedule(
+      status: json.opt<String>('status') ?? 'SCHEDULED',
       scheduledFor: json.reqDate('scheduledFor'),
-      activeStoreSubscription: json.opt<bool>('activeStoreSubscription') ?? false,
+      activeStoreSubscription:
+          json.opt<bool>('activeStoreSubscription') ?? false,
     );
   }
 

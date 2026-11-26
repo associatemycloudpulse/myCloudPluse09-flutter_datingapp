@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../app/config/app_config.dart';
 import '../../../../app/router/route_names.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_spacing.dart';
@@ -492,7 +491,6 @@ class _SettingsSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final config = ref.watch(appConfigProvider);
     final prefs = me.preferences;
     final router = GoRouter.of(context);
     void closeThen(VoidCallback action) {
@@ -658,21 +656,6 @@ class _SettingsSheet extends ConsumerWidget {
                     ),
                   ],
                 ),
-                if (config.showDeveloperTools)
-                  GroupedSection(
-                    title: 'Developer',
-                    children: [
-                      row(
-                        'Developer tools',
-                        key: const Key('me.developerTools'),
-                        icon: Icons.developer_mode_rounded,
-                        value: config.dataMode.name,
-                        onTap: () => closeThen(
-                          () => router.go(RoutePaths.developerTools),
-                        ),
-                      ),
-                    ],
-                  ),
                 const SizedBox(height: AppSpacing.lg),
                 OutlinedButton(
                   key: const Key('me.signOut'),

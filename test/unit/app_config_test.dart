@@ -9,7 +9,7 @@ void main() {
       final config = AppConfig.parse(env: 'development', dataMode: 'mock');
       expect(config.usesMockFor(DataFeature.discovery), isTrue);
       expect(config.usesAnyApi, isFalse);
-      expect(config.showDeveloperTools, isTrue);
+      expect(config.showDeveloperTools, isFalse);
     });
 
     test('production rejects mock mode', () {

@@ -26,7 +26,11 @@ abstract interface class PlatformRepository {
 
   Future<List<InboxNotification>> notifications();
 
+  Future<int> unreadNotificationCount();
+
   Future<void> markNotificationRead(String notificationId);
+
+  Future<int> markAllNotificationsRead();
 
   Future<NotificationPreferences> notificationPreferences();
 
@@ -42,13 +46,27 @@ abstract interface class PlatformRepository {
 
   Future<List<FaqItem>> faqs();
 
-  Future<SupportTicketCreated> createTicket({
+  Future<List<SupportTicketSummary>> supportTickets();
+
+  Future<SupportTicket> supportTicket(String ticketId);
+
+  Future<SupportTicket> createTicket({
     required String category,
     required String subject,
     required String message,
+    String? name,
+    String? email,
   });
 
-  Future<DeletionSchedule> requestDeletion({String? reason});
+  Future<SupportTicket> replyToTicket({
+    required String ticketId,
+    required String body,
+  });
+
+  Future<DeletionSchedule> requestDeletion({
+    String? reason,
+    String? feedback,
+  });
 
   Future<String> exportStatus();
 

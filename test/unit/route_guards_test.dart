@@ -12,11 +12,8 @@ void main() {
   );
   const signedOut = AsyncData<AuthSession?>(null);
 
-  String? redirect(
-    AsyncValue<AuthSession?> s,
-    String location, {
-    bool dev = true,
-  }) => redirectFor(session: s, location: location, developerToolsEnabled: dev);
+  String? redirect(AsyncValue<AuthSession?> s, String location) =>
+      redirectFor(session: s, location: location);
 
   test('loading or failed session check stays on splash', () {
     expect(
@@ -44,7 +41,6 @@ void main() {
   test('a new account is held on onboarding', () {
     expect(redirect(newUser, RoutePaths.signIn), RoutePaths.onboarding);
     expect(redirect(newUser, RoutePaths.discover), RoutePaths.onboarding);
-    expect(redirect(newUser, RoutePaths.developerTools), RoutePaths.onboarding);
     expect(redirect(newUser, RoutePaths.onboarding), isNull);
   });
 
@@ -65,13 +61,5 @@ void main() {
       expect(redirect(s, RoutePaths.terms), isNull);
       expect(redirect(s, RoutePaths.privacy), isNull);
     }
-  });
-
-  test('developer tools are blocked when disabled', () {
-    expect(
-      redirect(session, RoutePaths.developerTools, dev: false),
-      RoutePaths.me,
-    );
-    expect(redirect(session, RoutePaths.developerTools), isNull);
   });
 }

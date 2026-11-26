@@ -224,6 +224,7 @@ class ConversationViewModel extends AsyncNotifier<ConversationState> {
       case MatchArrived():
       case MatchRemoved():
       case EntitlementChanged():
+      case NotificationArrived():
         return current;
     }
   }

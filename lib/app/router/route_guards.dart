@@ -13,7 +13,6 @@ const _signedOutRoutes = {RoutePaths.welcome, RoutePaths.signIn};
 String? redirectFor({
   required AsyncValue<AuthSession?> session,
   required String location,
-  required bool developerToolsEnabled,
 }) {
   if (!session.hasValue || session.hasError) {
     return location == RoutePaths.splash ? null : RoutePaths.splash;
@@ -31,10 +30,6 @@ String? redirectFor({
       location == RoutePaths.onboarding ||
       _signedOutRoutes.contains(location)) {
     return RoutePaths.discover;
-  }
-  if (!developerToolsEnabled &&
-      location.startsWith(RoutePaths.developerTools)) {
-    return RoutePaths.me;
   }
   return null;
 }

@@ -10,7 +10,6 @@ abstract final class RoutePaths {
   static const matches = '/matches';
   static const chats = '/chats';
   static const me = '/me';
-  static const developerTools = '/me/developer';
   static const calls = '/calls';
 
   static String conversation(String conversationId) => '$chats/$conversationId';

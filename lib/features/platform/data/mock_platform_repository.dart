@@ -146,6 +146,11 @@ class MockPlatformRepository implements PlatformRepository {
             id: id,
             title: 'New match',
             body: 'You matched with Noor',
+            type: 'NEW_MATCH',
+            data: const {
+              'otherDisplayName': 'Noor',
+              'conversationId': 'conv_seed_1',
+            },
             createdAt: MockFixtures.baseTime,
             readAt: _backend.readNotificationIds.contains(id)
                 ? _backend.now()
@@ -155,9 +160,22 @@ class MockPlatformRepository implements PlatformRepository {
       });
 
   @override
+  Future<int> unreadNotificationCount() =>
+      _backend.run('unreadNotificationCount', () {
+        return _backend.readNotificationIds.contains('ntf_seed_001') ? 0 : 1;
+      });
+
+  @override
   Future<void> markNotificationRead(String notificationId) =>
       _backend.run('markNotificationRead', () {
         _backend.readNotificationIds.add(notificationId);
+      });
+
+  @override
+  Future<int> markAllNotificationsRead() =>
+      _backend.run('markAllNotificationsRead', () {
+        _backend.readNotificationIds.add('ntf_seed_001');
+        return 1;
       });
 
   NotificationPreferences _prefs() => NotificationPreferences(
@@ -196,11 +214,93 @@ class MockPlatformRepository implements PlatformRepository {
   Future<List<FaqItem>> faqs() =>
       _backend.run('faqs', () => faqItems, requiresSession: false);
 
+  List<SupportTicketMessage> _messagesFor(Map<String, String> ticket) {
+    final raw = ticket['messages'];
+    if (raw == null || raw.isEmpty) {
+      return [
+        SupportTicketMessage(
+          id: '${ticket['id']}_m0',
+          author: 'USER',
+          body: ticket['message'] ?? ticket['subject'] ?? '',
+          createdAt: _backend.now(),
+        ),
+      ];
+    }
+    // Stored as simple pipe-separated USER/SUPPORT bodies for mock.
+    final parts = raw.split('||');
+    return [
+      for (var i = 0; i < parts.length; i++)
+        SupportTicketMessage(
+          id: '${ticket['id']}_m$i',
+          author: parts[i].startsWith('S:') ? 'SUPPORT' : 'USER',
+          body: parts[i].startsWith('S:') || parts[i].startsWith('U:')
+              ? parts[i].substring(2)
+              : parts[i],
+          createdAt: _backend.now(),
+        ),
+    ];
+  }
+
+  SupportTicket _toTicket(Map<String, String> ticket) {
+    final messages = _messagesFor(ticket);
+    return SupportTicket(
+      id: ticket['id']!,
+      category: ticket['category'] ?? 'OTHER',
+      subject: ticket['subject'] ?? '',
+      status: ticket['status'] ?? 'OPEN',
+      contactName: ticket['contactName'],
+      contactEmail: ticket['contactEmail'],
+      createdAt: _backend.now(),
+      messages: messages,
+    );
+  }
+
   @override
-  Future<SupportTicketCreated> createTicket({
+  Future<List<SupportTicketSummary>> supportTickets() =>
+      _backend.run('supportTickets', () {
+        return [
+          for (final ticket in _backend.tickets)
+            () {
+              final messages = _messagesFor(ticket);
+              final last = messages.isEmpty ? null : messages.last;
+              return SupportTicketSummary(
+                id: ticket['id']!,
+                category: ticket['category'] ?? 'OTHER',
+                subject: ticket['subject'] ?? '',
+                status: ticket['status'] ?? 'OPEN',
+                contactName: ticket['contactName'],
+                contactEmail: ticket['contactEmail'],
+                messageCount: messages.length,
+                lastMessagePreview: last?.body,
+                lastMessageAuthor: last?.author,
+                lastMessageAt: last == null ? null : _backend.now(),
+                createdAt: _backend.now(),
+              );
+            }(),
+        ];
+      });
+
+  @override
+  Future<SupportTicket> supportTicket(String ticketId) =>
+      _backend.run('supportTicket', () {
+        Map<String, String>? ticket;
+        for (final item in _backend.tickets) {
+          if (item['id'] == ticketId) {
+            ticket = item;
+            break;
+          }
+        }
+        if (ticket == null) throw const Failure(ErrorCode.notFound);
+        return _toTicket(ticket);
+      });
+
+  @override
+  Future<SupportTicket> createTicket({
     required String category,
     required String subject,
     required String message,
+    String? name,
+    String? email,
   }) => _backend.run('createTicket', () {
     final trimmedSubject = subject.trim();
     final trimmedMessage = message.trim();
@@ -208,20 +308,53 @@ class MockPlatformRepository implements PlatformRepository {
       throw const Failure(ErrorCode.validationError);
     }
     final id = _backend.nextId('tck');
-    _backend.tickets.add({
+    final ticket = <String, String>{
       'id': id,
       'subject': trimmedSubject,
       'category': category,
-    });
-    return SupportTicketCreated(id: id, subject: trimmedSubject);
+      'status': 'OPEN',
+      'message': trimmedMessage,
+      'messages': 'U:$trimmedMessage',
+      if (name != null && name.trim().isNotEmpty) 'contactName': name.trim(),
+      if (email != null && email.trim().isNotEmpty) 'contactEmail': email.trim(),
+    };
+    _backend.tickets.add(ticket);
+    return _toTicket(ticket);
   });
 
   @override
-  Future<DeletionSchedule> requestDeletion({String? reason}) =>
-      _backend.run('requestDeletion', () {
-        final when = _backend.now().add(const Duration(days: 14));
+  Future<SupportTicket> replyToTicket({
+    required String ticketId,
+    required String body,
+  }) => _backend.run('replyToTicket', () {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) throw const Failure(ErrorCode.validationError);
+    final index = _backend.tickets.indexWhere((t) => t['id'] == ticketId);
+    if (index < 0) throw const Failure(ErrorCode.notFound);
+    final ticket = Map<String, String>.from(_backend.tickets[index]);
+    if (ticket['status'] == 'CLOSED') {
+      throw const Failure(ErrorCode.conflict);
+    }
+    final existing = ticket['messages'] ?? '';
+    ticket['messages'] = existing.isEmpty
+        ? 'U:$trimmed'
+        : '$existing||U:$trimmed';
+    ticket['status'] = 'IN_PROGRESS';
+    _backend.tickets[index] = ticket;
+    return _toTicket(ticket);
+  });
+
+  @override
+  Future<DeletionSchedule> requestDeletion({
+    String? reason,
+    String? feedback,
+  }) => _backend.run('requestDeletion', () {
+        final when = _backend.deletionScheduledFor != null
+            ? DateTime.parse(_backend.deletionScheduledFor!)
+            : _backend.now().add(const Duration(days: 14));
         _backend.deletionScheduledFor = when.toIso8601String();
         return DeletionSchedule(
+          status: 'SCHEDULED',
           scheduledFor: when,
           activeStoreSubscription: _backend.entitlement.isPremium,
         );

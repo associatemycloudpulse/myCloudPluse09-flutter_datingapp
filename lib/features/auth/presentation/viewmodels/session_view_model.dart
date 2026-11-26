@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/di/core_providers.dart';
 import '../../../../core/di/repository_providers.dart';
+import '../../../../core/realtime/chat_socket.dart';
 import '../../domain/entities/auth_session.dart';
 
 /// App-wide session. `null` data means signed out; an error means the session
@@ -23,6 +25,16 @@ class SessionViewModel extends AsyncNotifier<AuthSession?> {
       await ref.read(platformRepositoryProvider).unregisterDevice();
     } catch (_) {}
     await ref.read(authRepositoryProvider).signOut(allDevices: allDevices);
+    state = const AsyncData(null);
+  }
+
+  /// Clears tokens locally only. Use after account deletion — the server already
+  /// revoked every session, so logout/unregister calls would fail as "wrong".
+  Future<void> clearLocalSession() async {
+    try {
+      ref.read(chatSocketProvider).disconnect();
+    } catch (_) {}
+    await ref.read(tokenStoreProvider).clear();
     state = const AsyncData(null);
   }
 }

@@ -90,7 +90,8 @@ class AppConfig {
 
   bool get usesAnyApi => dataMode != DataMode.mock;
 
-  bool get showDeveloperTools => !isProduction || allowInternalMock;
+  /// Developer tools UI/route removed from the member app.
+  bool get showDeveloperTools => false;
 
   bool usesMockFor(DataFeature feature) => switch (dataMode) {
     DataMode.mock => true,

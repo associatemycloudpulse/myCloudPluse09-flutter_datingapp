@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/router/app_router.dart';
+import '../../../app/router/route_names.dart';
 import '../../../app/theme/app_spacing.dart';
 import '../../../core/di/repository_providers.dart';
 import '../../../core/errors/failure.dart';
+import '../../../core/widgets/top_snack.dart';
 import '../../auth/presentation/viewmodels/session_view_model.dart';
 import '../../discovery/domain/entities/discovery_filter.dart';
 import '../../chat/presentation/viewmodels/conversations_view_model.dart';
@@ -575,14 +578,16 @@ class _LoginActivitySheetState extends ConsumerState<LoginActivitySheet> {
 }
 
 class HelpSheet extends ConsumerStatefulWidget {
-  const HelpSheet({super.key});
+  const HelpSheet({super.key, this.openTicketId});
 
-  static Future<void> show(BuildContext context) {
+  final String? openTicketId;
+
+  static Future<void> show(BuildContext context, {String? openTicketId}) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => const HelpSheet(),
+      builder: (_) => HelpSheet(openTicketId: openTicketId),
     );
   }
 
@@ -594,12 +599,22 @@ class _HelpSheetState extends ConsumerState<HelpSheet> {
   final _subject = TextEditingController();
   final _message = TextEditingController();
   var _category = 'ACCOUNT';
+  var _sending = false;
   late final Future<List<FaqItem>> _faqs;
+  List<SupportTicketSummary> _tickets = const [];
+  var _ticketsLoading = true;
 
   @override
   void initState() {
     super.initState();
     _faqs = ref.read(platformRepositoryProvider).faqs();
+    _loadTickets();
+    final openId = widget.openTicketId;
+    if (openId != null && openId.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openTicket(openId);
+      });
+    }
   }
 
   @override
@@ -609,7 +624,24 @@ class _HelpSheetState extends ConsumerState<HelpSheet> {
     super.dispose();
   }
 
+  Future<void> _loadTickets() async {
+    setState(() => _ticketsLoading = true);
+    try {
+      final tickets = await ref.read(platformRepositoryProvider).supportTickets();
+      if (!mounted) return;
+      setState(() {
+        _tickets = tickets;
+        _ticketsLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _ticketsLoading = false);
+    }
+  }
+
   Future<void> _send() async {
+    if (_sending) return;
+    setState(() => _sending = true);
     try {
       final ticket = await ref.read(platformRepositoryProvider).createTicket(
         category: _category,
@@ -617,20 +649,33 @@ class _HelpSheetState extends ConsumerState<HelpSheet> {
         message: _message.text,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Ticket ${ticket.id} sent')),
-      );
-      Navigator.pop(context);
+      _subject.clear();
+      _message.clear();
+      showTopSnackBar(context, 'Ticket ${ticket.id} sent');
+      await _loadTickets();
+      if (mounted) await _openTicket(ticket.id);
     } catch (error) {
       if (mounted) showFailure(context, error);
+    } finally {
+      if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Future<void> _openTicket(String ticketId) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _TicketDetailSheet(ticketId: ticketId),
+    );
+    if (mounted) await _loadTickets();
   }
 
   @override
   Widget build(BuildContext context) {
     return DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.9,
+      initialChildSize: 0.92,
       builder: (context, controller) => ListView(
         controller: controller,
         padding: const EdgeInsets.all(AppSpacing.md),
@@ -652,7 +697,41 @@ class _HelpSheetState extends ConsumerState<HelpSheet> {
             },
           ),
           const SizedBox(height: AppSpacing.md),
-          Text('Contact support', style: Theme.of(context).textTheme.titleMedium),
+          Text('My tickets', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: AppSpacing.sm),
+          if (_ticketsLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_tickets.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: AppSpacing.md),
+              child: Text('No support tickets yet.'),
+            )
+          else
+            for (final ticket in _tickets)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(ticket.subject),
+                subtitle: Text(
+                  [
+                    ticket.status,
+                    if (ticket.lastMessagePreview != null &&
+                        ticket.lastMessagePreview!.trim().isNotEmpty)
+                      ticket.lastMessagePreview!,
+                  ].join(' · '),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Text('${ticket.messageCount}'),
+                onTap: () => _openTicket(ticket.id),
+              ),
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            'Contact support',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: AppSpacing.sm),
           DropdownButtonFormField<String>(
             initialValue: _category,
@@ -663,7 +742,8 @@ class _HelpSheetState extends ConsumerState<HelpSheet> {
               DropdownMenuItem(value: 'BUG', child: Text('Bug')),
               DropdownMenuItem(value: 'OTHER', child: Text('Other')),
             ],
-            onChanged: (value) => setState(() => _category = value ?? _category),
+            onChanged: (value) =>
+                setState(() => _category = value ?? _category),
           ),
           TextField(
             controller: _subject,
@@ -676,9 +756,166 @@ class _HelpSheetState extends ConsumerState<HelpSheet> {
             decoration: const InputDecoration(labelText: 'Message'),
           ),
           const SizedBox(height: AppSpacing.md),
-          FilledButton(onPressed: _send, child: const Text('Send')),
+          FilledButton(
+            onPressed: _sending ? null : _send,
+            child: Text(_sending ? 'Sending…' : 'Send'),
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _TicketDetailSheet extends ConsumerStatefulWidget {
+  const _TicketDetailSheet({required this.ticketId});
+
+  final String ticketId;
+
+  @override
+  ConsumerState<_TicketDetailSheet> createState() => _TicketDetailSheetState();
+}
+
+class _TicketDetailSheetState extends ConsumerState<_TicketDetailSheet> {
+  final _reply = TextEditingController();
+  SupportTicket? _ticket;
+  Object? _error;
+  var _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _reply.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final ticket = await ref
+          .read(platformRepositoryProvider)
+          .supportTicket(widget.ticketId);
+      if (!mounted) return;
+      setState(() {
+        _ticket = ticket;
+        _error = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  Future<void> _sendReply() async {
+    final body = _reply.text.trim();
+    if (body.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    try {
+      final ticket = await ref
+          .read(platformRepositoryProvider)
+          .replyToTicket(ticketId: widget.ticketId, body: body);
+      if (!mounted) return;
+      _reply.clear();
+      setState(() => _ticket = ticket);
+      showTopSnackBar(context, 'Reply sent');
+    } catch (error) {
+      if (mounted) showFailure(context, error);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ticket = _ticket;
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.9,
+      builder: (context, controller) {
+        if (_error != null) {
+          return ListView(
+            controller: controller,
+            padding: const EdgeInsets.all(AppSpacing.md),
+            children: [
+              const _SheetHeader('Ticket'),
+              Text(
+                _error is Failure
+                    ? (_error! as Failure).message
+                    : 'Could not load ticket',
+              ),
+            ],
+          );
+        }
+        if (ticket == null) {
+          return const Padding(
+            padding: EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              children: [
+                _SheetHeader('Ticket'),
+                SizedBox(height: AppSpacing.lg),
+                Center(child: CircularProgressIndicator()),
+              ],
+            ),
+          );
+        }
+        return ListView(
+          controller: controller,
+          padding: const EdgeInsets.all(AppSpacing.md),
+          children: [
+            _SheetHeader(ticket.subject),
+            Text(
+              '${ticket.status} · ${ticket.category}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            for (final message in ticket.messages)
+              Align(
+                alignment: message.isMine
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * 0.82,
+                  ),
+                  decoration: BoxDecoration(
+                    color: message.isMine
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : Theme.of(context).colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        message.isMine ? 'You' : 'Support',
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                      Text(message.body),
+                    ],
+                  ),
+                ),
+              ),
+            if (!ticket.isClosed) ...[
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: _reply,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(labelText: 'Reply'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              FilledButton(
+                onPressed: _sending ? null : _sendReply,
+                child: Text(_sending ? 'Sending…' : 'Send reply'),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -704,6 +941,7 @@ class _NotificationSettingsSheetState
     extends ConsumerState<NotificationSettingsSheet> {
   NotificationPreferences? _prefs;
   List<InboxNotification> _inbox = const [];
+  var _unread = 0;
   Object? _error;
 
   @override
@@ -718,10 +956,18 @@ class _NotificationSettingsSheetState
       await platform.registerDevice();
       final prefs = await platform.notificationPreferences();
       final inbox = await platform.notifications();
+      var unread = 0;
+      try {
+        unread = await platform.unreadNotificationCount();
+      } catch (_) {
+        unread = inbox.where((item) => !item.isRead).length;
+      }
       if (mounted) {
         setState(() {
           _prefs = prefs;
           _inbox = inbox;
+          _unread = unread;
+          _error = null;
         });
       }
     } catch (error) {
@@ -738,6 +984,59 @@ class _NotificationSettingsSheetState
     } catch (error) {
       if (mounted) showFailure(context, error);
     }
+  }
+
+  Future<void> _markAllRead() async {
+    try {
+      await ref.read(platformRepositoryProvider).markAllNotificationsRead();
+      await _load();
+      if (mounted) showTopSnackBar(context, 'All notifications marked read');
+    } catch (error) {
+      if (mounted) showFailure(context, error);
+    }
+  }
+
+  Future<void> _openInboxItem(InboxNotification item) async {
+    try {
+      if (!item.isRead) {
+        await ref
+            .read(platformRepositoryProvider)
+            .markNotificationRead(item.id);
+      }
+    } catch (_) {}
+    if (!mounted) return;
+
+    final conversationId = item.conversationId;
+    final destination = item.destination;
+    final ticketId = item.ticketId;
+
+    if (conversationId != null && conversationId.isNotEmpty) {
+      Navigator.pop(context);
+      ref.read(routerProvider).go(RoutePaths.conversation(conversationId));
+      return;
+    }
+    if (destination == 'matches_received' || item.type == 'NEW_LIKE') {
+      Navigator.pop(context);
+      await LikesSheet.show(context);
+      return;
+    }
+    if (destination == 'profile_verify' || item.type == 'VERIFICATION_RESULT') {
+      Navigator.pop(context);
+      ref.read(routerProvider).go(RoutePaths.me);
+      return;
+    }
+    if ((ticketId != null && ticketId.isNotEmpty) ||
+        item.kind == 'SUPPORT_REPLY') {
+      Navigator.pop(context);
+      await HelpSheet.show(context, openTicketId: ticketId);
+      return;
+    }
+    if (item.type == 'NEW_MATCH') {
+      Navigator.pop(context);
+      ref.read(routerProvider).go(RoutePaths.matches);
+      return;
+    }
+    await _load();
   }
 
   @override
@@ -785,19 +1084,40 @@ class _NotificationSettingsSheetState
           onChanged: (value) => _toggle(prefs.copyWith(promotions: value)),
         ),
         const SizedBox(height: AppSpacing.md),
-        Text('Inbox', style: Theme.of(context).textTheme.titleMedium),
-        for (final item in _inbox)
-          ListTile(
-            title: Text(item.title),
-            subtitle: Text(item.body),
-            trailing: item.isRead ? null : const Text('New'),
-            onTap: () async {
-              await ref
-                  .read(platformRepositoryProvider)
-                  .markNotificationRead(item.id);
-              await _load();
-            },
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _unread > 0 ? 'Inbox ($_unread unread)' : 'Inbox',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            if (_unread > 0)
+              TextButton(
+                onPressed: _markAllRead,
+                child: const Text('Mark all read'),
+              ),
+          ],
+        ),
+        if (_inbox.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            child: Text('No notifications yet.'),
+          )
+        else
+          for (final item in _inbox)
+            ListTile(
+              title: Text(
+                item.title.trim().isEmpty ? item.type : item.title,
+              ),
+              subtitle: Text(
+                item.body.trim().isEmpty
+                    ? (item.data['preview'] ?? 'Tap to open')
+                    : item.body,
+              ),
+              trailing: item.isRead ? null : const Text('New'),
+              onTap: () => _openInboxItem(item),
+            ),
       ],
     );
   }
@@ -887,42 +1207,114 @@ class _BlockedSheetState extends ConsumerState<BlockedSheet> {
 }
 
 Future<void> confirmDeleteAccount(BuildContext context, WidgetRef ref) async {
+  // Capture before async gaps — Me / sheet may dispose after logout.
+  final platform = ref.read(platformRepositoryProvider);
+  final session = ref.read(sessionViewModelProvider.notifier);
+
+  final reasonController = TextEditingController();
+  final feedbackController = TextEditingController();
   final confirmed = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
+    useRootNavigator: true,
+    builder: (dialogContext) => AlertDialog(
       title: const Text('Delete account?'),
-      content: const Text(
-        'Your profile is hidden now and erased after 14 days. Signing in again cancels this.',
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Your profile is hidden now and permanently deleted after 14 days. '
+              'Signing in again during that period cancels the deletion.',
+            ),
+            const SizedBox(height: AppSpacing.md),
+            TextField(
+              controller: reasonController,
+              maxLength: 100,
+              decoration: const InputDecoration(
+                labelText: 'Reason (optional)',
+              ),
+            ),
+            TextField(
+              controller: feedbackController,
+              maxLength: 1000,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'Feedback (optional)',
+              ),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(dialogContext, false),
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, true),
+          onPressed: () => Navigator.pop(dialogContext, true),
           child: const Text('Delete'),
         ),
       ],
     ),
   );
-  if (confirmed != true || !context.mounted) return;
+  final reason = reasonController.text;
+  final feedback = feedbackController.text;
+  reasonController.dispose();
+  feedbackController.dispose();
+  if (confirmed != true) return;
+
   try {
-    final schedule = await ref.read(platformRepositoryProvider).requestDeletion();
-    if (!context.mounted) return;
-    final extra = schedule.activeStoreSubscription
-        ? ' Cancel the store subscription separately.'
-        : '';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Deletion scheduled for ${schedule.scheduledFor.toLocal().toString().split(' ').first}.$extra',
-        ),
-      ),
+    final schedule = await platform.requestDeletion(
+      reason: reason,
+      feedback: feedback,
     );
-    await ref.read(sessionViewModelProvider.notifier).signOut();
+
+    final local = schedule.scheduledFor.toLocal();
+    final dateLabel =
+        '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+    final subscriptionNote = schedule.activeStoreSubscription
+        ? '\n\nYou still have an active App Store / Play Store subscription. '
+            'Cancel it in the store, or it will keep renewing.'
+        : '';
+    final message =
+        'Your account is scheduled for deletion on $dateLabel '
+        '(14-day grace period).$subscriptionNote\n\n'
+        'If you sign in again before that date, deletion is cancelled automatically.';
+
+    // Clear session only after confirm dialog is fully gone. Showing the
+    // success dialog on the signed-in tree, then tearing it down, trips
+    // InheritedWidget "dependents.isEmpty" asserts.
+    await session.clearLocalSession();
+    await Future<void>.delayed(Duration.zero);
+    await WidgetsBinding.instance.endOfFrame;
+
+    final rootContext = rootNavigatorKey.currentContext;
+    if (rootContext != null && rootContext.mounted) {
+      await showDialog<void>(
+        context: rootContext,
+        useRootNavigator: true,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Account deletion scheduled'),
+          content: Text(message),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    }
   } catch (error) {
-    if (context.mounted) showFailure(context, error);
+    final rootContext = rootNavigatorKey.currentContext;
+    if (rootContext != null && rootContext.mounted) {
+      showFailure(rootContext, error);
+    } else if (context.mounted) {
+      showFailure(context, error);
+    }
   }
 }
 

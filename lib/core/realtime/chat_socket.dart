@@ -9,6 +9,7 @@ import '../../app/config/environment.dart';
 import '../../features/calls/data/models/call_dto.dart';
 import '../../features/calls/domain/entities/call.dart';
 import '../../features/chat/data/models/chat_dto.dart';
+import '../../features/platform/data/api_platform_repository.dart';
 import '../di/core_providers.dart';
 import '../network/api_endpoints.dart';
 import '../network/json.dart';
@@ -103,8 +104,17 @@ class ApiChatSocket implements ChatSocket {
       ..on('call:ended', (data) => _onCall(data, CallEnded.new))
       ..on('call:missed', (data) => _onCall(data, CallMissed.new))
       ..on('call:busy', (data) => _onCall(data, CallBusy.new))
+      ..on('notification:new', _onNotification)
       ..on('session:expired', (_) => _refresh())
       ..connect();
+  }
+
+  void _onNotification(dynamic data) {
+    final raw = _map(data)['notification'];
+    if (raw is! Map) return;
+    try {
+      _add(NotificationArrived(ApiPlatformRepository.inboxFromJson(_map(raw))));
+    } catch (_) {}
   }
 
   void _onCall(dynamic data, ChatEvent Function(CallSession call) wrap) {
