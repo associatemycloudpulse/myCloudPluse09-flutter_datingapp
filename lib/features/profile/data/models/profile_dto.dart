@@ -1,6 +1,23 @@
 import '../../../../core/network/json.dart';
 import '../../domain/entities/user_profile.dart';
 
+/// API members sometimes send `name` / `firstName` instead of `displayName`.
+String resolveDisplayName(Json json) {
+  for (final key in ['displayName', 'name', 'fullName', 'firstName']) {
+    final value = json[key];
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isNotEmpty) return trimmed;
+    }
+  }
+  final email = json['email'];
+  if (email is String && email.contains('@')) {
+    final local = email.split('@').first.trim();
+    if (local.isNotEmpty) return local;
+  }
+  return 'Member';
+}
+
 class UserProfileDto {
   const UserProfileDto({
     required this.id,
@@ -23,8 +40,10 @@ class UserProfileDto {
     final photos = asJsonList(json['photos'] ?? const [], 'photos');
     return UserProfileDto(
     id: json.req<String>('id'),
-    displayName: json.req<String>('displayName'),
-    age: json.reqInt('age'),
+    displayName: resolveDisplayName(json),
+    age: json.opt<num>('age')?.toInt() ??
+        json.opt<num>('yearsOld')?.toInt() ??
+        18,
     bio: json.opt<String>('bio')?.trim() ?? '',
     interests: json.stringList('interests'),
     photos: [for (final photo in photos) photo.req<String>('url')],
@@ -165,5 +184,10 @@ class MyProfileDto {
       asJson(json['preferences'], 'preferences'),
     ),
     phoneNumber: json.opt<String>('phoneNumber'),
+    email: () {
+      final value = json['email'];
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+      return null;
+    }(),
   );
 }

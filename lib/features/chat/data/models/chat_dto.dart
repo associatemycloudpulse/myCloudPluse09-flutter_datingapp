@@ -11,7 +11,12 @@ class MessageDto {
       id: json.req<String>('id'),
       conversationId: json.req<String>('conversationId'),
       senderId: json.req<String>('senderId'),
-      text: json.opt<String>('text') ?? '',
+      text:
+          json.opt<String>('text') ??
+          json.opt<String>('body') ??
+          json.opt<String>('content') ??
+          json.opt<String>('message') ??
+          '',
       sentAt: json.reqDate('sentAt'),
       status: switch (json.opt<String>('status')) {
         'READ' => MessageStatus.read,

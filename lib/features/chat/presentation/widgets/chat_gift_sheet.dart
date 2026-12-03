@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/theme/app_spacing.dart';
 import '../../../../core/di/repository_providers.dart';
 import '../../../../core/errors/failure.dart';
+import '../../../../core/widgets/modal_sheet_guard.dart';
 import '../../../settings/presentation/account_sheets.dart';
 import '../../../store/domain/entities/store.dart';
 import '../../../store/presentation/store_sheet.dart';
@@ -19,8 +20,9 @@ class ChatGiftSheet extends ConsumerStatefulWidget {
     BuildContext context, {
     required String conversationId,
   }) {
-    return showModalBottomSheet<void>(
+    return ModalSheetGuard.showModalOnce<void>(
       context: context,
+      key: 'chat_gift_$conversationId',
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => ChatGiftSheet(conversationId: conversationId),

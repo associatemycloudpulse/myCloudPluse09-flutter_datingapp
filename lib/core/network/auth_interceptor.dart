@@ -50,7 +50,7 @@ class AuthInterceptor extends QueuedInterceptor {
     if (tokens == null) return handler.next(err);
 
     try {
-      final refreshed = await _refresh(tokens.refreshToken);
+      final refreshed = await _refreshWithRetry(tokens.refreshToken);
       await _tokenStore.save(refreshed);
       options
         ..extra[_retriedKey] = true
@@ -67,6 +67,25 @@ class AuthInterceptor extends QueuedInterceptor {
       await _tokenStore.clear();
       handler.next(err);
     }
+  }
+
+  Future<AuthTokens> _refreshWithRetry(String refreshToken) async {
+    DioException? last;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await _refresh(refreshToken);
+      } on DioException catch (error) {
+        last = error;
+        final status = error.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw last!;
   }
 
   Future<AuthTokens> _refresh(String refreshToken) async {

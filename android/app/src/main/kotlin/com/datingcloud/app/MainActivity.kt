@@ -1,4 +1,4 @@
-package com.example.datingcloud
+package com.datingcloud.app
 
 import io.flutter.embedding.android.FlutterActivity
 

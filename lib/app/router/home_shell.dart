@@ -12,6 +12,7 @@ class HomeShell extends StatelessWidget {
   static const _tabs = [
     (Icons.style_outlined, Icons.style_rounded, 'Discover'),
     (Icons.favorite_border_rounded, Icons.favorite_rounded, 'Matches'),
+    (Icons.videocam_outlined, Icons.videocam_rounded, 'Live'),
     (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chats'),
     (Icons.person_outline_rounded, Icons.person_rounded, 'Profile'),
   ];

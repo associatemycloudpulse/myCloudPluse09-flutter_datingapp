@@ -15,10 +15,17 @@ class ApiDiscoveryRepository implements DiscoveryRepository {
   Future<Paginated<UserProfile>> getCandidates({
     DiscoveryFilter filter = const DiscoveryFilter(),
     PageRequest page = const PageRequest(limit: 10),
+    String? search,
   }) async {
+    final q = search?.trim();
     final data = await _client.get(
       ApiEndpoints.discovery,
-      query: {...filter.toQuery(), ...page.toQuery()},
+      query: {
+        ...filter.toQuery(),
+        ...page.toQuery(),
+        if (q != null && q.isNotEmpty) 'q': q,
+        if (q != null && q.isNotEmpty) 'search': q,
+      },
     );
     return Paginated.fromJson(
       data,

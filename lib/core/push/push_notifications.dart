@@ -62,6 +62,21 @@ class PushNotifications {
     visibility: NotificationVisibility.public,
   );
 
+  static const _ongoingCallId = 71001;
+
+  static const _ongoingCallsChannel = AndroidNotificationDetails(
+    'dating_cloud_ongoing_calls',
+    'Ongoing calls',
+    channelDescription: 'Active voice and video calls',
+    importance: Importance.low,
+    priority: Priority.low,
+    category: AndroidNotificationCategory.call,
+    ongoing: true,
+    autoCancel: false,
+    onlyAlertOnce: true,
+    visibility: NotificationVisibility.public,
+  );
+
   static Future<void> initialize() async {
     await _prepareLocal();
     if (!DefaultFirebaseOptions.isConfigured) {
@@ -96,7 +111,19 @@ class PushNotifications {
         onTokenRefresh?.call(value);
       });
 
-      FirebaseMessaging.onMessage.listen(showFromRemoteMessage);
+      FirebaseMessaging.onMessage.listen((message) {
+        // Chat messages are already surfaced by the socket binder snackbar
+        // while foreground — only show local notifs for calls here.
+        final data = message.data;
+        final type =
+            (data['type'] ?? data['event'] ?? '').toString().toLowerCase();
+        final isCall =
+            type.contains('call') ||
+            data.containsKey('callId') ||
+            data['notificationType'] == 'CALL';
+        if (!isCall) return;
+        showFromRemoteMessage(message);
+      });
       FirebaseMessaging.onMessageOpenedApp.listen(_onOpened);
       final initial = await messaging.getInitialMessage();
       if (initial != null) {
@@ -140,6 +167,14 @@ class PushNotifications {
         'Calls',
         description: 'Incoming voice and video calls',
         importance: Importance.max,
+      ),
+    );
+    await android?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        'dating_cloud_ongoing_calls',
+        'Ongoing calls',
+        description: 'Active voice and video calls',
+        importance: Importance.low,
       ),
     );
     await _local.initialize(
@@ -223,5 +258,39 @@ class PushNotifications {
       return conversationId;
     }
     return data['payload']?.toString();
+  }
+
+  /// Persistent notification while an audio/video call is connected.
+  static Future<void> showOngoingCall({
+    required String callId,
+    required String title,
+    required String body,
+  }) async {
+    await _prepareLocal();
+    await _local.show(
+      id: _ongoingCallId,
+      title: title,
+      body: body,
+      notificationDetails: const NotificationDetails(
+        android: _ongoingCallsChannel,
+        iOS: DarwinNotificationDetails(
+          presentAlert: false,
+          presentBadge: false,
+          presentSound: false,
+        ),
+      ),
+      payload: callId.isEmpty ? null : 'call:$callId',
+    );
+  }
+
+  static Future<void> updateOngoingCall({
+    required String callId,
+    required String title,
+    required String body,
+  }) => showOngoingCall(callId: callId, title: title, body: body);
+
+  static Future<void> clearOngoingCall() async {
+    if (!_ready) return;
+    await _local.cancel(id: _ongoingCallId);
   }
 }

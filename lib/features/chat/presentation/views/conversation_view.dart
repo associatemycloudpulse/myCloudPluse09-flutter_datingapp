@@ -19,10 +19,12 @@ import '../../../calls/presentation/viewmodels/active_call_controller.dart';
 import '../../../discovery/presentation/widgets/profile_card.dart';
 import '../../../onboarding/data/services/photo_picker.dart';
 import '../../../settings/presentation/account_sheets.dart';
+import '../../../settings/presentation/appearance_sheet.dart';
 import '../../data/services/save_chat_photo.dart';
 import '../../domain/entities/chat.dart';
 import '../../domain/repositories/chat_repository.dart';
 import '../viewmodels/conversation_view_model.dart';
+import '../widgets/chat_filters.dart';
 import '../widgets/chat_gift_sheet.dart';
 
 class ConversationView extends ConsumerStatefulWidget {
@@ -285,14 +287,23 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
           };
 
     final theme = Theme.of(context);
+    final messageFilter = ref.watch(chatMessageFilterProvider);
+    final filterAccent = messageFilter.accent;
+    final background = ref.watch(chatBackgroundThemeProvider);
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
         titleSpacing: 0,
+        backgroundColor: filterAccent.withValues(alpha: 0.08),
         shape: Border(
-          bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+          bottom: BorderSide(color: filterAccent.withValues(alpha: 0.25)),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Filters & themes',
+            onPressed: () => AppearanceSheet.show(context),
+            icon: Icon(Icons.filter_alt_rounded, color: filterAccent),
+          ),
           if (other != null &&
               ref.watch(appConfigProvider).featureFlags.calls) ...[
             IconButton(
@@ -359,7 +370,7 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
                               status,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: typing || online == true
-                                    ? AppColors.primary
+                                    ? filterAccent
                                     : theme.colorScheme.onSurfaceVariant,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -371,10 +382,18 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
                 ),
               ),
       ),
-      body: AsyncValueView(
+      body: ChatFilterThemeBackdrop(
+        accent: filterAccent,
+        background: background,
+        child: AsyncValueView(
         value: value,
         onRetry: () => ref.invalidate(provider),
-        data: (state) => Column(
+        data: (state) {
+          final visible = [
+            for (final message in state.messages)
+              if (messageFilter.matches(message)) message,
+          ];
+          return Column(
           children: [
             Expanded(
               child: state.messages.isEmpty
@@ -411,20 +430,50 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
                         ),
                       ),
                     )
+                  : visible.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(AppSpacing.xl),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              messageFilter.icon,
+                              size: 40,
+                              color: filterAccent,
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            Text(
+                              'No ${messageFilter.label.toLowerCase()} yet',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: filterAccent,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => ref
+                                  .read(chatMessageFilterProvider.notifier)
+                                  .select(ChatMessageFilter.all),
+                              child: const Text('Show all messages'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
                   : ListView.builder(
                       reverse: true,
                       padding: const EdgeInsets.all(AppSpacing.md),
-                      itemCount: state.messages.length,
+                      itemCount: visible.length,
                       itemBuilder: (context, index) {
                         final message =
-                            state.messages[state.messages.length - 1 - index];
+                            visible[visible.length - 1 - index];
                         if (message.isCallEvent) {
                           return _CallEventTile(message: message);
                         }
                         final mine =
                             message.senderId !=
                             state.conversation.otherUser.id;
-                        final lastOwn = state.messages.lastWhere(
+                        final lastOwn = visible.lastWhere(
                           (item) =>
                               !item.isCallEvent &&
                               item.senderId !=
@@ -434,6 +483,7 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
                         return _Bubble(
                           message: message,
                           isMine: mine,
+                          accent: filterAccent,
                           otherName: state.conversation.otherUser.displayName,
                           otherPhotoUrl:
                               state.conversation.otherUser.primaryPhotoUrl,
@@ -534,12 +584,12 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
                               ),
                               borderSide: BorderSide.none,
                             ),
-                            focusedBorder: const OutlineInputBorder(
-                              borderRadius: BorderRadius.all(
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: const BorderRadius.all(
                                 Radius.circular(24),
                               ),
                               borderSide: BorderSide(
-                                color: AppColors.primary,
+                                color: filterAccent,
                                 width: 1.5,
                               ),
                             ),
@@ -550,7 +600,7 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
                       IconButton.filled(
                         key: const Key('chat.send'),
                         style: IconButton.styleFrom(
-                          backgroundColor: AppColors.primary,
+                          backgroundColor: filterAccent,
                           foregroundColor: AppColors.white,
                         ),
                         onPressed: _send,
@@ -562,7 +612,9 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
               ),
             ),
           ],
-        ),
+        );
+        },
+      ),
       ),
     );
   }
@@ -625,6 +677,7 @@ class _Bubble extends StatelessWidget {
     required this.isMine,
     required this.otherName,
     this.otherPhotoUrl,
+    this.accent = AppColors.primary,
     this.showRead = false,
     this.onLongPress,
     this.onPhotoTap,
@@ -634,6 +687,7 @@ class _Bubble extends StatelessWidget {
   final bool isMine;
   final String otherName;
   final String? otherPhotoUrl;
+  final Color accent;
   final bool showRead;
   final VoidCallback? onLongPress;
   final VoidCallback? onPhotoTap;
@@ -674,7 +728,13 @@ class _Bubble extends StatelessWidget {
           vertical: message.attachment != null ? 4 : AppSpacing.sm + 2,
         ),
         decoration: BoxDecoration(
-          gradient: isMine ? AppColors.primaryGradient : null,
+          gradient: isMine
+              ? LinearGradient(
+                  colors: [accent, Color.lerp(accent, AppColors.secondary, 0.55)!],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+              : null,
           color: isMine ? null : scheme.surfaceContainerHighest,
           borderRadius: BorderRadius.only(
             topLeft: big,
@@ -749,10 +809,29 @@ class _Bubble extends StatelessWidget {
                 ),
                 child: Text(
                   message.text,
+                  softWrap: true,
+                  overflow: TextOverflow.clip,
                   style: TextStyle(
                     color: isMine ? AppColors.white : scheme.onSurface,
                     fontSize: 16,
                     height: 1.3,
+                  ),
+                ),
+              ),
+            if (message.text.isEmpty &&
+                message.gift == null &&
+                message.attachment == null &&
+                message.call == null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Text(
+                  'Unsupported message',
+                  style: TextStyle(
+                    color: isMine
+                        ? AppColors.white.withValues(alpha: 0.85)
+                        : scheme.onSurfaceVariant,
+                    fontSize: 13,
+                    fontStyle: FontStyle.italic,
                   ),
                 ),
               ),

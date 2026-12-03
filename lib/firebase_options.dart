@@ -38,7 +38,7 @@ class DefaultFirebaseOptions {
     storageBucket: String.fromEnvironment('FIREBASE_STORAGE_BUCKET'),
     iosBundleId: String.fromEnvironment(
       'FIREBASE_IOS_BUNDLE_ID',
-      defaultValue: 'com.example.datingcloud',
+      defaultValue: 'com.datingcloud.app',
     ),
   );
 }

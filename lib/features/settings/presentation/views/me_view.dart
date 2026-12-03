@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,14 +11,18 @@ import '../../../../core/widgets/app_controls.dart';
 import '../../../../core/widgets/profile_avatar.dart';
 import '../../../../core/widgets/state_views.dart';
 import '../../../auth/presentation/viewmodels/session_view_model.dart';
+import '../../../chat/presentation/widgets/chat_filters.dart';
+import '../../../chat/presentation/widgets/message_requests_sheet.dart';
 import '../../../discovery/presentation/widgets/profile_card.dart';
 import '../../../profile/domain/entities/user_profile.dart';
+import '../../../profile/domain/profile_completion.dart';
 import '../../../profile/presentation/viewmodels/my_profile_view_model.dart';
 import '../../../profile/presentation/widgets/profile_basics.dart';
 import '../../../store/presentation/store_sheet.dart';
 import '../../../subscriptions/presentation/viewmodels/subscription_view_model.dart';
 import '../../../subscriptions/presentation/widgets/premium_section.dart';
 import '../account_sheets.dart';
+import '../appearance_sheet.dart';
 import '../profile_detail_sheets.dart';
 
 String _showMeLabel(ShowMe showMe) => switch (showMe) {
@@ -32,18 +38,23 @@ class MeView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(myProfileViewModelProvider);
 
+    final background = ref.watch(chatBackgroundThemeProvider);
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: switch (profile) {
-          AsyncValue(hasError: true, isLoading: false, :final error?) =>
-            ErrorView(
-              error: error,
-              onRetry: () => ref.invalidate(myProfileViewModelProvider),
-            ),
-          AsyncValue(value: final me?) => _ProfileBody(me: me),
-          _ => const LoadingView(),
-        },
+      body: ChatFilterThemeBackdrop(
+        accent: background.accent,
+        background: background,
+        child: SafeArea(
+          bottom: false,
+          child: switch (profile) {
+            AsyncValue(hasError: true, isLoading: false, :final error?) =>
+              ErrorView(
+                error: error,
+                onRetry: () => ref.invalidate(myProfileViewModelProvider),
+              ),
+            AsyncValue(value: final me?) => _ProfileBody(me: me),
+            _ => const LoadingView(),
+          },
+        ),
       ),
     );
   }
@@ -134,11 +145,41 @@ class _ProfileBody extends ConsumerWidget {
             SizedBox(
               width: 84,
               height: 108,
-              child: ProfilePhoto(
-                name: profile.displayName,
-                url: profile.primaryPhotoUrl,
-                initialsSize: 30,
-                borderRadius: BorderRadius.circular(AppSpacing.radiusMd - 4),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: ProfilePhoto(
+                      name: profile.displayName,
+                      url: profile.primaryPhotoUrl,
+                      initialsSize: 30,
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusMd - 4,
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: -4,
+                    bottom: -4,
+                    child: Material(
+                      color: AppColors.primary,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => changeProfilePhoto(context, ref),
+                        child: const SizedBox(
+                          width: 32,
+                          height: 32,
+                          child: Icon(
+                            Icons.camera_alt_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: AppSpacing.md),
@@ -194,6 +235,8 @@ class _ProfileBody extends ConsumerWidget {
             ),
           ],
         ),
+        const SizedBox(height: AppSpacing.md),
+        _ProfileCompletionTeaser(me: me),
         const SizedBox(height: AppSpacing.lg),
         Wrap(
           spacing: AppSpacing.sm,
@@ -355,6 +398,69 @@ class _ProfileBody extends ConsumerWidget {
   }
 }
 
+class _ProfileCompletionTeaser extends StatelessWidget {
+  const _ProfileCompletionTeaser({required this.me});
+
+  final MyProfile me;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final percent = ProfileCompletion.percent(me);
+    final pending = ProfileCompletion.items(me).where((i) => !i.done).length;
+    return Material(
+      color: theme.colorScheme.surfaceContainerLowest,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        onTap: () => ProfileCompletionSheet.show(context, me),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Profile complete — $percent%',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: percent / 100,
+                        minHeight: 6,
+                        backgroundColor:
+                            theme.colorScheme.surfaceContainerHighest,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                    if (pending > 0) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        '$pending pending — tap to review',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PremiumBanner extends StatelessWidget {
   const _PremiumBanner({
     required this.isPremium,
@@ -498,6 +604,11 @@ class _SettingsSheet extends ConsumerWidget {
       action();
     }
 
+    /// Open a nested sheet on top of Settings so Back returns here.
+    void openNested(Future<void> Function(BuildContext host) open) {
+      unawaited(open(context));
+    }
+
     void openAfterClose(void Function(BuildContext host) action) {
       final host = Navigator.of(context, rootNavigator: true).context;
       Navigator.pop(context);
@@ -583,17 +694,34 @@ class _SettingsSheet extends ConsumerWidget {
                   title: 'Discovery settings',
                   children: [
                     row(
-                      'Edit discovery',
-                      onTap: () => openAfterClose(
-                        (host) => DiscoverySettingsSheet.show(host, prefs),
+                      'Age',
+                      value: '${prefs.minAge}–${prefs.maxAge}',
+                      onTap: () => openNested(
+                        (host) => DiscoveryAgeSheet.show(host, prefs),
                       ),
                     ),
-                    row('Maximum distance', value: '${prefs.maxDistanceKm} km'),
-                    row('Interested in', value: _showMeLabel(prefs.showMe)),
-                    row('Age range', value: '${prefs.minAge}–${prefs.maxAge}'),
+                    row(
+                      'Maximum distance',
+                      value: '${prefs.maxDistanceKm} km',
+                      onTap: () => openNested(
+                        (host) => DiscoveryDistanceSheet.show(host, prefs),
+                      ),
+                    ),
+                    row(
+                      'Interested in',
+                      value: _showMeLabel(prefs.showMe),
+                      onTap: () => openNested(
+                        (host) => DiscoveryInterestSheet.show(host, prefs),
+                      ),
+                    ),
+                    row(
+                      'Filter colors & themes',
+                      icon: Icons.palette_rounded,
+                      onTap: () => openNested(AppearanceSheet.show),
+                    ),
                     row(
                       'Edit profile',
-                      onTap: () => openAfterClose(
+                      onTap: () => openNested(
                         (host) => EditProfileSheet.show(host, me.profile),
                       ),
                     ),
@@ -604,15 +732,20 @@ class _SettingsSheet extends ConsumerWidget {
                   children: [
                     row(
                       'Likes',
-                      onTap: () => openAfterClose(LikesSheet.show),
+                      onTap: () => openNested(LikesSheet.show),
+                    ),
+                    row(
+                      'Message requests',
+                      icon: Icons.mark_email_unread_rounded,
+                      onTap: () => openNested(MessageRequestsSheet.show),
                     ),
                     row(
                       'Store',
-                      onTap: () => openAfterClose(StoreSheet.show),
+                      onTap: () => openNested(StoreSheet.show),
                     ),
                     row(
                       'Login activity',
-                      onTap: () => openAfterClose(LoginActivitySheet.show),
+                      onTap: () => openNested(LoginActivitySheet.show),
                     ),
                   ],
                 ),
@@ -620,27 +753,42 @@ class _SettingsSheet extends ConsumerWidget {
                   title: 'Safety & support',
                   children: [
                     row(
+                      'Safety Center',
+                      onTap: () => openNested(SafetyCenterSheet.show),
+                    ),
+                    row(
                       'Notifications',
-                      onTap: () => openAfterClose(NotificationSettingsSheet.show),
+                      onTap: () => openNested(NotificationSettingsSheet.show),
                     ),
                     row(
                       'Blocked people',
-                      onTap: () => openAfterClose(BlockedSheet.show),
+                      onTap: () => openNested(BlockedSheet.show),
                     ),
                     row(
                       'Help',
-                      onTap: () => openAfterClose(HelpSheet.show),
+                      onTap: () => openNested(HelpSheet.show),
                     ),
                   ],
                 ),
-                if (me.phoneNumber case final phone?)
-                  GroupedSection(
-                    title: 'Account settings',
-                    footer:
-                        'Your number is used to sign in and is never shown on '
-                        'your profile.',
-                    children: [row('Phone number', value: phone)],
-                  ),
+                GroupedSection(
+                  title: 'Account settings',
+                  footer: me.phoneNumber == null
+                      ? 'Manage how you sign in to Dating Cloud.'
+                      : 'Your number is used to sign in and is never shown on '
+                          'your profile.',
+                  children: [
+                    if (me.phoneNumber case final phone?)
+                      row('Phone number', value: phone),
+                    if (me.email case final email?)
+                      row('Email', value: email),
+                    row(
+                      'Forgot password',
+                      onTap: () => closeThen(
+                        () => router.push(RoutePaths.forgotPassword),
+                      ),
+                    ),
+                  ],
+                ),
                 GroupedSection(
                   title: 'Legal',
                   children: [

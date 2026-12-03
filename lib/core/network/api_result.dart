@@ -33,9 +33,27 @@ abstract final class ApiEnvelope {
         ],
       );
     }
+    // Cloudflare/HTML gateways sometimes return non-JSON 400s that are
+    // transient connectivity issues, not form validation errors.
+    if (body is String || (body is! Map && statusCode != null)) {
+      final htmlHint = '$body'.toLowerCase();
+      if (htmlHint.contains('<html') ||
+          htmlHint.contains('bad request') ||
+          htmlHint.contains('cloudflare')) {
+        return Failure(
+          ErrorCode.networkError,
+          message:
+              'Cannot reach Dating Cloud right now. Check Wi‑Fi or mobile data, then tap retry.',
+          statusCode: statusCode,
+        );
+      }
+    }
     return Failure(
       statusCode == null ? ErrorCode.serverError : codeForStatus(statusCode),
       statusCode: statusCode,
+      message: statusCode == 400
+          ? 'Server rejected the request. Tap retry.'
+          : null,
     );
   }
 

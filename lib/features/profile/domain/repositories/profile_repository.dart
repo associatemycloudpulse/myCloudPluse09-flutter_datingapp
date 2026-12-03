@@ -10,6 +10,9 @@ abstract interface class ProfileRepository {
 
   Future<UserProfile> getProfile(String userId);
 
+  /// Search registered members by display name / id prefix.
+  Future<List<UserProfile>> searchMembers(String query, {int limit = 20});
+
   /// Attaches an uploaded `PROFILE_PHOTO` media id. Maximum 6 photos.
   Future<MyProfile> addPhoto(String mediaId);
 

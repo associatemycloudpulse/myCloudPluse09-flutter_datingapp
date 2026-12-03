@@ -105,11 +105,30 @@ class MockAuthRepository implements AuthRepository {
   });
 
   @override
+  Future<void> requestPasswordReset(String email) => _backend.run(
+    'requestPasswordReset',
+    requiresSession: false,
+    () {
+      if (!email.contains('@')) {
+        throw const Failure(
+          ErrorCode.validationError,
+          message: 'Enter a valid email address.',
+          details: [FieldError(field: 'email', reason: 'INVALID_FORMAT')],
+        );
+      }
+    },
+  );
+
+  @override
   Future<AuthSession> socialSignIn({
     required String provider,
     required String idToken,
   }) => _backend.run('socialSignIn', requiresSession: false, () {
-    throw Failure.featureNotConfigured('Social sign-in ($provider)');
+    if (idToken.trim().isEmpty) {
+      throw Failure.featureNotConfigured('Social sign-in ($provider)');
+    }
+    _backend.sessionUserId = MockFixtures.currentUserId;
+    return _session();
   });
 
   @override

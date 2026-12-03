@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/config/app_config.dart';
 import '../../../../core/di/repository_providers.dart';
 import '../../../../core/errors/failure.dart';
+import '../../../../core/push/push_notifications.dart';
 import '../../../../core/realtime/chat_events.dart';
 import '../../../../core/realtime/chat_socket.dart';
 import '../../data/services/agora_call_engine.dart';
@@ -28,7 +29,11 @@ class ActiveCallState {
     this.credentials,
     this.muted = false,
     this.cameraOn = false,
+    this.remoteCameraOn = true,
     this.remoteUids = const {},
+    this.connectedAt,
+    this.elapsed = Duration.zero,
+    this.giftBusy = false,
     this.failure,
     this.statusLabel,
   });
@@ -39,11 +44,25 @@ class ActiveCallState {
   final CallCredentials? credentials;
   final bool muted;
   final bool cameraOn;
+  final bool remoteCameraOn;
   final Set<int> remoteUids;
+  final DateTime? connectedAt;
+  final Duration elapsed;
+  final bool giftBusy;
   final Failure? failure;
   final String? statusLabel;
 
   bool get isActive => phase != CallPhase.idle;
+
+  String get elapsedLabel {
+    final total = elapsed.inSeconds;
+    final hours = total ~/ 3600;
+    final minutes = (total % 3600) ~/ 60;
+    final seconds = total % 60;
+    return '${hours.toString().padLeft(2, '0')}:'
+        '${minutes.toString().padLeft(2, '0')}:'
+        '${seconds.toString().padLeft(2, '0')}';
+  }
 
   ActiveCallState copyWith({
     CallPhase? phase,
@@ -52,11 +71,16 @@ class ActiveCallState {
     CallCredentials? credentials,
     bool? muted,
     bool? cameraOn,
+    bool? remoteCameraOn,
     Set<int>? remoteUids,
+    DateTime? connectedAt,
+    Duration? elapsed,
+    bool? giftBusy,
     Failure? failure,
     String? statusLabel,
     bool clearFailure = false,
     bool clearCall = false,
+    bool clearConnectedAt = false,
   }) => ActiveCallState(
     phase: phase ?? this.phase,
     call: clearCall ? null : (call ?? this.call),
@@ -64,7 +88,11 @@ class ActiveCallState {
     credentials: clearCall ? null : (credentials ?? this.credentials),
     muted: muted ?? this.muted,
     cameraOn: cameraOn ?? this.cameraOn,
+    remoteCameraOn: remoteCameraOn ?? this.remoteCameraOn,
     remoteUids: remoteUids ?? this.remoteUids,
+    connectedAt: clearConnectedAt ? null : (connectedAt ?? this.connectedAt),
+    elapsed: elapsed ?? this.elapsed,
+    giftBusy: giftBusy ?? this.giftBusy,
     failure: clearFailure ? null : (failure ?? this.failure),
     statusLabel: statusLabel ?? this.statusLabel,
   );
@@ -75,7 +103,10 @@ class ActiveCallController extends Notifier<ActiveCallState> {
   late final AgoraCallEngine _engine;
   StreamSubscription<ChatEvent>? _socketSub;
   StreamSubscription<Set<int>>? _remoteSub;
+  StreamSubscription<Set<int>>? _remoteVideoSub;
+  Timer? _elapsedTimer;
   var _busy = false;
+  var _giftBusy = false;
 
   @override
   ActiveCallState build() {
@@ -88,9 +119,19 @@ class ActiveCallController extends Notifier<ActiveCallState> {
         state = state.copyWith(remoteUids: uids);
       }
     });
+    _remoteVideoSub = _engine.remoteVideoMutedUids.listen((muted) {
+      if (!state.isActive) return;
+      final remote = state.remoteUids;
+      final cameraOn =
+          remote.isEmpty || remote.every((uid) => !muted.contains(uid));
+      state = state.copyWith(remoteCameraOn: cameraOn);
+    });
     ref.onDispose(() {
       _socketSub?.cancel();
       _remoteSub?.cancel();
+      _remoteVideoSub?.cancel();
+      _elapsedTimer?.cancel();
+      unawaited(PushNotifications.clearOngoingCall());
       unawaited(_engine.dispose());
     });
     return const ActiveCallState();
@@ -117,18 +158,19 @@ class ActiveCallController extends Notifier<ActiveCallState> {
         );
         return;
       }
+      final connected = call.status == CallStatus.accepted;
       state = ActiveCallState(
-        phase: call.status == CallStatus.accepted
-            ? CallPhase.inCall
-            : CallPhase.outgoingRinging,
+        phase: connected ? CallPhase.inCall : CallPhase.outgoingRinging,
         call: call,
         direction: direction,
         credentials: snapshot.credentials,
         cameraOn: call.type == CallType.video,
-        statusLabel: call.status == CallStatus.accepted
-            ? 'Connected'
-            : 'Calling…',
+        connectedAt: connected
+            ? (call.acceptedAt ?? DateTime.now().toUtc())
+            : null,
+        statusLabel: connected ? 'Connected' : 'Calling…',
       );
+      if (connected) _startElapsedTimer();
       final credentials = snapshot.credentials;
       if (credentials != null) {
         await _join(credentials, video: call.type == CallType.video);
@@ -225,8 +267,11 @@ class ActiveCallController extends Notifier<ActiveCallState> {
         phase: CallPhase.inCall,
         call: result.call,
         credentials: result.credentials,
+        connectedAt: result.call.acceptedAt ?? DateTime.now().toUtc(),
+        elapsed: Duration.zero,
         statusLabel: 'Connected',
       );
+      _startElapsedTimer();
       await _join(
         result.credentials,
         video: result.call.type == CallType.video,
@@ -304,12 +349,20 @@ class ActiveCallController extends Notifier<ActiveCallState> {
 
   Future<void> sendGift(String giftItemId) async {
     final call = state.call;
-    if (call == null) return;
+    if (call == null || _giftBusy || giftItemId.isEmpty) return;
+    _giftBusy = true;
+    state = state.copyWith(giftBusy: true, clearFailure: true);
     try {
       await _repo.sendGift(callId: call.id, giftItemId: giftItemId);
-      state = state.copyWith(statusLabel: 'Gift sent');
+      state = state.copyWith(statusLabel: 'Gift sent', giftBusy: false);
     } on Failure catch (failure) {
-      state = state.copyWith(failure: failure, statusLabel: failure.message);
+      state = state.copyWith(
+        failure: failure,
+        statusLabel: failure.message,
+        giftBusy: false,
+      );
+    } finally {
+      _giftBusy = false;
     }
   }
 
@@ -341,8 +394,11 @@ class ActiveCallController extends Notifier<ActiveCallState> {
         state = state.copyWith(
           phase: CallPhase.inCall,
           call: call,
+          connectedAt: call.acceptedAt ?? DateTime.now().toUtc(),
+          elapsed: Duration.zero,
           statusLabel: 'Connected',
         );
+        _startElapsedTimer();
       case CallRejected(:final call):
       case CallCancelled(:final call):
       case CallEnded(:final call):
@@ -380,7 +436,55 @@ class ActiveCallController extends Notifier<ActiveCallState> {
     }
   }
 
+  void _startElapsedTimer() {
+    _elapsedTimer?.cancel();
+    final started = state.connectedAt ?? DateTime.now().toUtc();
+    if (state.connectedAt == null) {
+      state = state.copyWith(connectedAt: started, elapsed: Duration.zero);
+    }
+    unawaited(
+      PushNotifications.showOngoingCall(
+        callId: state.call?.id ?? '',
+        title: state.call?.type == CallType.video
+            ? 'Video call in progress'
+            : 'Voice call in progress',
+        body: 'Tap to return to the call',
+      ),
+    );
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final at = state.connectedAt;
+      if (at == null || state.phase != CallPhase.inCall) return;
+      final raw = DateTime.now().toUtc().difference(at);
+      final elapsed = raw.isNegative ? Duration.zero : raw;
+      final label = _formatElapsed(elapsed);
+      state = state.copyWith(elapsed: elapsed, statusLabel: label);
+      unawaited(
+        PushNotifications.updateOngoingCall(
+          callId: state.call?.id ?? '',
+          title: state.call?.type == CallType.video
+              ? 'Video call in progress'
+              : 'Voice call in progress',
+          body: label,
+        ),
+      );
+    });
+  }
+
+  static String _formatElapsed(Duration elapsed) {
+    final total = elapsed.inSeconds;
+    final hours = total ~/ 3600;
+    final minutes = (total % 3600) ~/ 60;
+    final seconds = total % 60;
+    return '${hours.toString().padLeft(2, '0')}:'
+        '${minutes.toString().padLeft(2, '0')}:'
+        '${seconds.toString().padLeft(2, '0')}';
+  }
+
   Future<void> _reset({Failure? failure, String? statusLabel}) async {
+    _elapsedTimer?.cancel();
+    _elapsedTimer = null;
+    _giftBusy = false;
+    await PushNotifications.clearOngoingCall();
     await _engine.leave();
     state = ActiveCallState(
       failure: failure,

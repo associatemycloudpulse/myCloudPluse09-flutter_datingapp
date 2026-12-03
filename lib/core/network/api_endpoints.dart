@@ -11,6 +11,8 @@ abstract final class ApiEndpoints {
   static const logoutAll = '/auth/logout-all';
   static const register = '/auth/register';
   static const login = '/auth/login';
+  static const passwordForgot = '/auth/password/forgot';
+  static const passwordReset = '/auth/password/reset';
   static String social(String provider) => '/auth/social/$provider';
 
   static const myProfile = '/profile/me';
@@ -24,6 +26,8 @@ abstract final class ApiEndpoints {
   static const profileVerification = '/profile/verification';
   static const profileLoginActivity = '/profile/login-activity';
   static String profile(String userId) => '/profiles/$userId';
+  /// Member directory search (name / id prefix). Auth required.
+  static const profilesSearch = '/profiles/search';
 
   static const mediaUpload = '/media/upload';
   static String media(String mediaId) => '/media/$mediaId';
@@ -98,4 +102,31 @@ abstract final class ApiEndpoints {
 
   static const accountDeletionRequest = '/account/deletion-request';
   static const accountExportStatus = '/account/export-status';
+
+  // Live streaming — see docs/api/LIVE_API.md (base `/live`).
+  static const liveStreams = '/live/streams';
+  static const liveCategories = '/live/categories';
+  static String liveStream(String streamId) => '/live/streams/$streamId';
+  static String liveStreamJoin(String streamId) =>
+      '/live/streams/$streamId/join';
+  static String liveStreamLeave(String streamId) =>
+      '/live/streams/$streamId/leave';
+  static String liveStreamEnd(String streamId) =>
+      '/live/streams/$streamId/end';
+  static String liveStreamHeartbeat(String streamId) =>
+      '/live/streams/$streamId/heartbeat';
+  static String liveStreamToken(String streamId) =>
+      '/live/streams/$streamId/token';
+  static String liveStreamComments(String streamId) =>
+      '/live/streams/$streamId/comments';
+  static String liveStreamCommentRemove(String streamId, String commentId) =>
+      '/live/streams/$streamId/comments/$commentId/remove';
+  static String liveStreamRemoveViewer(String streamId, String userId) =>
+      '/live/streams/$streamId/viewers/$userId/remove';
+  static String liveStreamLikes(String streamId) =>
+      '/live/streams/$streamId/likes';
+  static String liveStreamGifts(String streamId) =>
+      '/live/streams/$streamId/gifts';
+  static String liveStreamReport(String streamId) =>
+      '/live/streams/$streamId/report';
 }

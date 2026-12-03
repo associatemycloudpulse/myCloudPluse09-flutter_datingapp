@@ -112,10 +112,21 @@ class ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final failure = error is Failure ? error as Failure : null;
-    final offline = failure?.code == ErrorCode.networkError;
+    final network = failure?.code == ErrorCode.networkError;
+    final waking =
+        network &&
+        (failure?.message.toLowerCase().contains('waking') ?? false);
     return EmptyView(
-      icon: offline ? Icons.wifi_off_rounded : Icons.error_outline_rounded,
-      title: offline ? 'You are offline' : 'Something went wrong',
+      icon: waking
+          ? Icons.hourglass_top_rounded
+          : network
+          ? Icons.cloud_off_rounded
+          : Icons.error_outline_rounded,
+      title: waking
+          ? 'Server is waking up'
+          : network
+          ? 'Cannot reach server'
+          : 'Something went wrong',
       message: failure?.message ?? 'An unexpected error occurred.',
       action: onRetry == null
           ? null

@@ -3,13 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/auth/domain/entities/auth_session.dart';
 import 'route_names.dart';
 
-const _signedOutRoutes = {RoutePaths.welcome, RoutePaths.signIn};
+const _authRoutes = {
+  RoutePaths.welcome,
+  RoutePaths.signIn,
+  RoutePaths.signUp,
+  RoutePaths.forgotPassword,
+};
 
 /// Pure redirect logic so it can be unit-tested without a widget tree.
 ///
-/// Legal pages are reachable in every state once the session is known.
-/// Signed-out users stay on welcome/sign-in, users who still need onboarding
-/// stay on onboarding, and onboarded users never see either.
+/// Startup is splash-only while session loads. Signed-out users land on
+/// sign-in (welcome remains reachable). Forgot-password stays open while
+/// signed in so Settings can open it.
 String? redirectFor({
   required AsyncValue<AuthSession?> session,
   required String location,
@@ -21,14 +26,19 @@ String? redirectFor({
 
   final current = session.requireValue;
   if (current == null) {
-    return _signedOutRoutes.contains(location) ? null : RoutePaths.welcome;
+    if (_authRoutes.contains(location)) return null;
+    // Skip welcome marketing screen — splash → sign-in.
+    return RoutePaths.signIn;
   }
   if (current.needsOnboarding) {
     return location == RoutePaths.onboarding ? null : RoutePaths.onboarding;
   }
+  if (location == RoutePaths.forgotPassword) return null;
   if (location == RoutePaths.splash ||
       location == RoutePaths.onboarding ||
-      _signedOutRoutes.contains(location)) {
+      location == RoutePaths.welcome ||
+      location == RoutePaths.signIn ||
+      location == RoutePaths.signUp) {
     return RoutePaths.discover;
   }
   return null;

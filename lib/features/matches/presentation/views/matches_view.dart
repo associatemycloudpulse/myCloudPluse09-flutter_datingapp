@@ -9,6 +9,8 @@ import '../../../../core/widgets/app_controls.dart';
 import '../../../../core/widgets/async_value_view.dart';
 import '../../../../core/widgets/profile_avatar.dart';
 import '../../../../core/widgets/state_views.dart';
+import '../../../chat/presentation/widgets/chat_filters.dart';
+import '../../../settings/presentation/appearance_sheet.dart';
 import '../../domain/entities/match.dart';
 import '../viewmodels/matches_view_model.dart';
 
@@ -18,70 +20,87 @@ class MatchesView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final value = ref.watch(matchesViewModelProvider);
+    final background = ref.watch(chatBackgroundThemeProvider);
+    final accent = background.accent;
     final count = value.value?.length;
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const LargeTitle('Matches'),
-            if (count != null && count > 0)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg - 4,
-                  0,
-                  AppSpacing.lg - 4,
-                  AppSpacing.sm,
-                ),
-                child: Text(
-                  count == 1 ? '1 match' : '$count matches',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+      body: ChatFilterThemeBackdrop(
+        accent: accent,
+        background: background,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LargeTitle(
+                'Matches',
+                trailing: IconButton(
+                  tooltip: 'Filters & themes',
+                  onPressed: () => AppearanceSheet.show(context),
+                  icon: Icon(Icons.filter_alt_rounded, color: accent),
                 ),
               ),
-            Expanded(
-              child: AsyncValueView(
-                value: value,
-                onRetry: () => ref.invalidate(matchesViewModelProvider),
-                isEmpty: (matches) => matches.isEmpty,
-                empty: const EmptyView(
-                  icon: Icons.favorite_border_rounded,
-                  title: 'No matches yet',
-                  message:
-                      'When someone you like likes you back, they will show '
-                      'up here.',
-                ),
-                data: (matches) => RefreshIndicator(
-                  onRefresh: () => ref.refresh(matchesViewModelProvider.future),
-                  child: GridView.builder(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.md,
-                      AppSpacing.xs,
-                      AppSpacing.md,
-                      AppSpacing.lg,
+              if (count != null && count > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg - 4,
+                    0,
+                    AppSpacing.lg - 4,
+                    AppSpacing.sm,
+                  ),
+                  child: Text(
+                    count == 1 ? '1 match' : '$count matches',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          mainAxisSpacing: AppSpacing.md - 4,
-                          crossAxisSpacing: AppSpacing.md - 4,
-                          childAspectRatio: 3 / 4,
+                  ),
+                ),
+              Expanded(
+                child: AsyncValueView(
+                  value: value,
+                  onRetry: () => ref.invalidate(matchesViewModelProvider),
+                  isEmpty: (matches) => matches.isEmpty,
+                  empty: const EmptyView(
+                    icon: Icons.favorite_border_rounded,
+                    title: 'No matches yet',
+                    message:
+                        'When someone you like likes you back, they will show '
+                        'up here.',
+                  ),
+                  data: (matches) => RefreshIndicator(
+                    color: accent,
+                    onRefresh: () =>
+                        ref.refresh(matchesViewModelProvider.future),
+                    child: GridView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.md,
+                        AppSpacing.xs,
+                        AppSpacing.md,
+                        AppSpacing.lg,
+                      ),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        mainAxisSpacing: AppSpacing.md - 4,
+                        crossAxisSpacing: AppSpacing.md - 4,
+                        childAspectRatio: 3 / 4,
+                      ),
+                      itemCount: matches.length,
+                      itemBuilder: (context, index) => _MatchTile(
+                        match: matches[index],
+                        onTap: () => context.go(
+                          RoutePaths.conversation(
+                            matches[index].conversationId,
+                          ),
                         ),
-                    itemCount: matches.length,
-                    itemBuilder: (context, index) => _MatchTile(
-                      match: matches[index],
-                      onTap: () => context.go(
-                        RoutePaths.conversation(matches[index].conversationId),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

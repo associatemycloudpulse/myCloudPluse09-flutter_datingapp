@@ -89,7 +89,7 @@ class _RealtimeBinderState extends ConsumerState<RealtimeBinder>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycle = state;
     final config = ref.read(appConfigProvider);
-    if (config.usesMockFor(DataFeature.chat)) return;
+    if (_realtimeDisabled(config)) return;
 
     // Keep Socket.IO connected in background so message/call events still
     // arrive and can raise local notifications. Only reconnect/refresh on
@@ -100,10 +100,14 @@ class _RealtimeBinderState extends ConsumerState<RealtimeBinder>
     }
   }
 
+  bool _realtimeDisabled(AppConfig config) =>
+      config.usesMockFor(DataFeature.chat) &&
+      config.usesMockFor(DataFeature.live);
+
   Future<void> _syncSession() async {
     if (!mounted) return;
     final config = ref.read(appConfigProvider);
-    if (config.usesMockFor(DataFeature.chat)) return;
+    if (_realtimeDisabled(config)) return;
     final session = ref.read(sessionViewModelProvider).value;
     final socket = ref.read(chatSocketProvider);
     if (session == null) {
@@ -266,8 +270,11 @@ class _RealtimeBinderState extends ConsumerState<RealtimeBinder>
         if (message.senderId == me || open == message.conversationId) return;
         final preview = message.preview.trim();
         final body = preview.isEmpty ? 'You have a new message' : preview;
+        // Foreground: snackbar only. Local notification would double with FCM
+        // onMessage for the same chat event.
         if (_isForeground) {
           showTopSnackBar(context, body);
+          return;
         }
         if (!_messagesEnabled) return;
         _notify(
@@ -379,6 +386,17 @@ class _RealtimeBinderState extends ConsumerState<RealtimeBinder>
       case TypingChanged():
       case PresenceChanged():
         // Call lifecycle is owned by ActiveCallController.
+        break;
+      case LiveStarted():
+      case LiveEndedEvent():
+      case LiveViewerCountChanged():
+      case LiveCommentArrived():
+      case LiveCommentRemovedEvent():
+      case LiveReactionArrived():
+      case LiveGiftArrived():
+      case LiveKicked():
+      case LiveSocketError():
+        // Live feed/room view-models own these events.
         break;
     }
   }

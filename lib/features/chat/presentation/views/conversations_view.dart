@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../app/router/route_names.dart';
-import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_spacing.dart';
 import '../../../../core/realtime/presence.dart';
 import '../../../../core/widgets/app_controls.dart';
@@ -11,7 +10,11 @@ import '../../../../core/widgets/async_value_view.dart';
 import '../../../../core/widgets/profile_avatar.dart';
 import '../../../../core/widgets/state_views.dart';
 import '../../domain/entities/chat.dart';
+import '../../../settings/presentation/appearance_sheet.dart';
+import '../../data/message_requests_store.dart';
 import '../viewmodels/conversations_view_model.dart';
+import '../widgets/chat_filters.dart';
+import '../widgets/message_requests_sheet.dart';
 
 class ConversationsView extends ConsumerWidget {
   const ConversationsView({super.key});
@@ -19,84 +22,149 @@ class ConversationsView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final value = ref.watch(conversationsViewModelProvider);
+    final filter = ref.watch(chatInboxFilterProvider);
+    final background = ref.watch(chatBackgroundThemeProvider);
+    final accent = filter.accent;
+    final online = ref.watch(presenceProvider);
+    final pendingRequests = [
+      for (final item in ref.watch(messageRequestsProvider).value ?? const [])
+        if (item.isPending) item,
+    ];
+    final incomingCount = pendingRequests.where((item) => !item.outgoing).length;
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const LargeTitle('Chats'),
-            Expanded(
-              child: AsyncValueView(
-                value: value,
-                onRetry: () => ref.invalidate(conversationsViewModelProvider),
-                isEmpty: (items) => items.isEmpty,
-                empty: const EmptyView(
-                  icon: Icons.chat_bubble_outline_rounded,
-                  title: 'No conversations yet',
-                  message: 'Match with someone to start chatting.',
+      body: ChatFilterThemeBackdrop(
+        accent: accent,
+        background: background,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LargeTitle(
+                'Chats',
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Filters & themes',
+                      onPressed: () => AppearanceSheet.show(context),
+                      icon: Icon(
+                        Icons.filter_alt_rounded,
+                        color: accent,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Message requests',
+                      onPressed: () => MessageRequestsSheet.show(context),
+                      icon: Badge(
+                        isLabelVisible: incomingCount > 0,
+                        label: Text('$incomingCount'),
+                        child: Icon(
+                          Icons.mark_email_unread_rounded,
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                data: (conversations) {
-                  final fresh = [
-                    for (final c in conversations)
-                      if (c.lastMessage == null) c,
-                  ];
-                  final active = [
-                    for (final c in conversations)
-                      if (c.lastMessage != null) c,
-                  ];
-                  void open(Conversation c) =>
-                      context.go(RoutePaths.conversation(c.id));
-                  final online = ref.watch(presenceProvider);
-                  return RefreshIndicator(
-                    onRefresh: () =>
-                        ref.refresh(conversationsViewModelProvider.future),
-                    child: CustomScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      slivers: [
-                        if (fresh.isNotEmpty) ...[
-                          const _SectionLabel('New matches'),
-                          SliverToBoxAdapter(
-                            child: SizedBox(
-                              height: 150,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.md,
-                                ),
-                                itemCount: fresh.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(width: AppSpacing.md - 4),
-                                itemBuilder: (_, i) => _NewMatchTile(
-                                  conversation: fresh[i],
-                                  online: online[fresh[i].otherUser.id] == true,
-                                  onTap: () => open(fresh[i]),
+              ),
+              Expanded(
+                child: AsyncValueView(
+                  value: value,
+                  onRetry: () =>
+                      ref.invalidate(conversationsViewModelProvider),
+                  isEmpty: (items) => items.isEmpty,
+                  empty: const EmptyView(
+                    icon: Icons.chat_bubble_outline_rounded,
+                    title: 'No conversations yet',
+                    message: 'Match with someone to start chatting.',
+                  ),
+                  data: (conversations) {
+                    final filtered = applyChatInboxFilter(
+                      conversations: conversations,
+                      filter: filter,
+                      online: online,
+                    );
+                    final fresh = [
+                      for (final c in filtered)
+                        if (c.lastMessage == null) c,
+                    ];
+                    final active = [
+                      for (final c in filtered)
+                        if (c.lastMessage != null) c,
+                    ];
+                    void open(Conversation c) =>
+                        context.go(RoutePaths.conversation(c.id));
+
+                    if (filtered.isEmpty) {
+                      return EmptyView(
+                        icon: Icons.filter_alt_off_rounded,
+                        title: 'Nothing in ${filter.label.toLowerCase()}',
+                        message: 'Open the filter icon to change filters.',
+                        action: TextButton(
+                          onPressed: () => AppearanceSheet.show(context),
+                          child: const Text('Open filters'),
+                        ),
+                      );
+                    }
+
+                    return RefreshIndicator(
+                      color: filter.accent,
+                      onRefresh: () =>
+                          ref.refresh(conversationsViewModelProvider.future),
+                      child: CustomScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          if (fresh.isNotEmpty) ...[
+                            _SectionLabel(
+                              'New matches',
+                              color: ChatInboxFilter.matches.accent,
+                            ),
+                            SliverToBoxAdapter(
+                              child: SizedBox(
+                                height: 150,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.md,
+                                  ),
+                                  itemCount: fresh.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: AppSpacing.md - 4),
+                                  itemBuilder: (_, i) => _NewMatchTile(
+                                    conversation: fresh[i],
+                                    online:
+                                        online[fresh[i].otherUser.id] == true,
+                                    accent: filter.accent,
+                                    onTap: () => open(fresh[i]),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
-                        if (active.isNotEmpty) ...[
-                          const _SectionLabel('Messages'),
-                          SliverList.builder(
-                            itemCount: active.length,
-                            itemBuilder: (_, i) => _MessageRow(
-                              conversation: active[i],
-                              online: online[active[i].otherUser.id] == true,
-                              onTap: () => open(active[i]),
+                          ],
+                          if (active.isNotEmpty) ...[
+                            _SectionLabel('Messages', color: filter.accent),
+                            SliverList.builder(
+                              itemCount: active.length,
+                              itemBuilder: (_, i) => _MessageRow(
+                                conversation: active[i],
+                                online: online[active[i].otherUser.id] == true,
+                                accent: filter.accent,
+                                onTap: () => open(active[i]),
+                              ),
                             ),
+                          ],
+                          const SliverToBoxAdapter(
+                            child: SizedBox(height: AppSpacing.lg),
                           ),
                         ],
-                        const SliverToBoxAdapter(
-                          child: SizedBox(height: AppSpacing.lg),
-                        ),
-                      ],
-                    ),
-                  );
-                },
+                      ),
+                    );
+                  },
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -104,9 +172,10 @@ class ConversationsView extends ConsumerWidget {
 }
 
 class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
+  const _SectionLabel(this.text, {required this.color});
 
   final String text;
+  final Color color;
 
   @override
   Widget build(BuildContext context) => SliverToBoxAdapter(
@@ -119,8 +188,7 @@ class _SectionLabel extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: Theme.of(context).textTheme.titleMedium
-            ?.copyWith(color: AppColors.primary),
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(color: color),
       ),
     ),
   );
@@ -130,11 +198,13 @@ class _NewMatchTile extends StatelessWidget {
   const _NewMatchTile({
     required this.conversation,
     required this.online,
+    required this.accent,
     required this.onTap,
   });
 
   final Conversation conversation;
   final bool online;
+  final Color accent;
   final VoidCallback onTap;
 
   @override
@@ -156,12 +226,25 @@ class _NewMatchTile extends StatelessWidget {
                 height: 116,
                 child: Stack(
                   children: [
-                    ProfilePhoto(
-                      name: user.displayName,
-                      url: user.primaryPhotoUrl,
-                      initialsSize: 32,
-                      borderRadius: BorderRadius.circular(
-                        AppSpacing.radiusMd - 4,
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusMd - 4,
+                        ),
+                        border: Border.all(color: accent, width: 2),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusMd - 6,
+                        ),
+                        child: ProfilePhoto(
+                          name: user.displayName,
+                          url: user.primaryPhotoUrl,
+                          initialsSize: 32,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusMd - 6,
+                          ),
+                        ),
                       ),
                     ),
                     if (online)
@@ -192,11 +275,13 @@ class _MessageRow extends StatelessWidget {
   const _MessageRow({
     required this.conversation,
     required this.online,
+    required this.accent,
     required this.onTap,
   });
 
   final Conversation conversation;
   final bool online;
+  final Color accent;
   final VoidCallback onTap;
 
   @override
@@ -217,6 +302,7 @@ class _MessageRow extends StatelessWidget {
               name: user.displayName,
               url: user.primaryPhotoUrl,
               online: online,
+              accent: accent,
             ),
             const SizedBox(width: AppSpacing.md - 2),
             Expanded(
@@ -248,7 +334,7 @@ class _MessageRow extends StatelessWidget {
             ),
             if (unread)
               Badge(
-                backgroundColor: AppColors.primary,
+                backgroundColor: accent,
                 label: Text('${conversation.unreadCount}'),
               ),
           ],
@@ -263,18 +349,27 @@ class _OnlineAvatar extends StatelessWidget {
     required this.name,
     required this.url,
     required this.online,
+    required this.accent,
   });
 
   final String name;
   final String? url;
   final bool online;
+  final Color accent;
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        ProfileAvatar(name: name, url: url, size: 64),
+        Container(
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: accent.withValues(alpha: 0.55), width: 2),
+          ),
+          child: ProfileAvatar(name: name, url: url, size: 60),
+        ),
         if (online)
           const Positioned(right: 2, bottom: 2, child: _OnlineDot()),
       ],

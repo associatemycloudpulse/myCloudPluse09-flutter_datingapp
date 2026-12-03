@@ -82,6 +82,15 @@ class ApiAuthRepository implements AuthRepository {
   );
 
   @override
+  Future<void> requestPasswordReset(String email) async {
+    await _client.post(
+      ApiEndpoints.passwordForgot,
+      body: {'email': email.trim()},
+      skipAuth: true,
+    );
+  }
+
+  @override
   Future<AuthSession> socialSignIn({
     required String provider,
     required String idToken,

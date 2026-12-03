@@ -20,6 +20,9 @@ abstract interface class AuthRepository {
 
   Future<AuthSession> login({required String email, required String password});
 
+  /// Sends a password-reset email when the backend supports it.
+  Future<void> requestPasswordReset(String email);
+
   /// Provider is `google` or `apple`. Returns `FEATURE_NOT_CONFIGURED` until
   /// the backend has social credentials.
   Future<AuthSession> socialSignIn({

@@ -1,5 +1,6 @@
 import '../../../../core/errors/failure.dart';
 import '../../../../dev/mock/mock_backend.dart';
+import '../../../../dev/mock/mock_fixtures.dart';
 import '../../domain/entities/login_activity.dart';
 import '../../domain/entities/user_profile.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -81,6 +82,34 @@ class MockProfileRepository implements ProfileRepository {
             (throw const Failure(ErrorCode.notFound));
       });
 
+  @override
+  Future<List<UserProfile>> searchMembers(
+    String query, {
+    int limit = 20,
+  }) => _backend.run('searchMembers', () {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return const <UserProfile>[];
+    final hits = <UserProfile>[
+      for (final profile in _backend.profiles.values)
+        if (!_backend.blockedIds.contains(profile.id) &&
+            profile.id != MockFixtures.currentUserId &&
+            (profile.displayName.toLowerCase().startsWith(q) ||
+                profile.displayName.toLowerCase().split(' ').any(
+                  (part) => part.startsWith(q),
+                ) ||
+                profile.id.toLowerCase().startsWith(q)))
+          profile,
+    ];
+    hits.sort((a, b) {
+      final aName = a.displayName.toLowerCase();
+      final bName = b.displayName.toLowerCase();
+      final aRank = aName.startsWith(q) ? 0 : 1;
+      final bRank = bName.startsWith(q) ? 0 : 1;
+      if (aRank != bRank) return aRank.compareTo(bRank);
+      return aName.compareTo(bName);
+    });
+    return hits.take(limit.clamp(1, 50)).toList();
+  });
   @override
   Future<MyProfile> addPhoto(String mediaId) async {
     final profile = await _backend.run('addPhoto', () {

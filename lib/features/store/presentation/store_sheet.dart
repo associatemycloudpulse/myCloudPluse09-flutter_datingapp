@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/theme/app_spacing.dart';
 import '../../../core/di/repository_providers.dart';
 import '../../../core/errors/failure.dart';
+import '../../../core/widgets/modal_sheet_guard.dart';
 import '../../settings/presentation/account_sheets.dart';
 import '../domain/entities/store.dart';
 
@@ -13,8 +14,9 @@ class StoreSheet extends ConsumerStatefulWidget {
   const StoreSheet({super.key});
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet<void>(
+    return ModalSheetGuard.showModalOnce<void>(
       context: context,
+      key: 'store_sheet',
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => const StoreSheet(),

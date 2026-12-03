@@ -93,10 +93,21 @@ abstract final class AppTheme {
         filled: false,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        // Typed values must stay dark/readable on light auth screens.
+        labelStyle: TextStyle(
+          color: onSurface.withValues(alpha: 0.75),
+          fontWeight: FontWeight.w600,
+        ),
+        floatingLabelStyle: const TextStyle(
+          color: AppColors.primary,
+          fontWeight: FontWeight.w700,
+        ),
         hintStyle: TextStyle(
-          color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
           fontWeight: FontWeight.w400,
         ),
+        prefixIconColor: onSurface.withValues(alpha: 0.7),
+        suffixIconColor: onSurface.withValues(alpha: 0.7),
         border: UnderlineInputBorder(
           borderSide: BorderSide(color: scheme.outline),
         ),

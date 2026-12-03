@@ -75,7 +75,7 @@ class Failure implements Exception {
     ErrorCode.notFound => 'We could not find what you were looking for.',
     ErrorCode.conflict => 'This action was already completed.',
     ErrorCode.rateLimited => 'Too many attempts. Please wait and try again.',
-    ErrorCode.otpInvalid => 'That code is incorrect.',
+    ErrorCode.otpInvalid => 'Incorrect OTP. Please fill correct OTP.',
     ErrorCode.otpExpired => 'That code has expired. Request a new one.',
     ErrorCode.accountIneligible => 'This account is not eligible.',
     ErrorCode.userBlocked => 'This member is no longer available.',
@@ -83,7 +83,7 @@ class Failure implements Exception {
     ErrorCode.subscriptionRequired => 'This needs a premium plan.',
     ErrorCode.mediaRejected => 'This photo could not be accepted.',
     ErrorCode.networkError =>
-      'You appear to be offline. Check your connection.',
+      'Cannot reach Dating Cloud. Check Wi‑Fi or mobile data, then tap retry.',
     ErrorCode.serverError => 'Something went wrong on our side.',
     ErrorCode.featureNotConfigured => 'This feature is not available yet.',
     ErrorCode.unknown => 'Something went wrong.',

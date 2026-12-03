@@ -141,3 +141,105 @@ class NotificationArrived extends ChatEvent {
 
   final InboxNotification notification;
 }
+
+/// Lobby: a host started streaming (after `live:subscribe`).
+class LiveStarted extends ChatEvent {
+  const LiveStarted({
+    required this.streamId,
+    required this.title,
+    this.hostId,
+    this.hostName,
+  });
+
+  final String streamId;
+  final String title;
+  final String? hostId;
+  final String? hostName;
+}
+
+class LiveEndedEvent extends ChatEvent {
+  const LiveEndedEvent({required this.streamId, this.reason});
+
+  final String streamId;
+  final String? reason;
+}
+
+class LiveViewerCountChanged extends ChatEvent {
+  const LiveViewerCountChanged({
+    required this.streamId,
+    required this.viewerCount,
+  });
+
+  final String streamId;
+  final int viewerCount;
+}
+
+class LiveCommentArrived extends ChatEvent {
+  const LiveCommentArrived({
+    required this.streamId,
+    required this.commentId,
+    required this.userId,
+    required this.userName,
+    required this.text,
+    required this.timestamp,
+    this.userPhotoUrl,
+  });
+
+  final String streamId;
+  final String commentId;
+  final String userId;
+  final String userName;
+  final String text;
+  final DateTime timestamp;
+  final String? userPhotoUrl;
+}
+
+class LiveCommentRemovedEvent extends ChatEvent {
+  const LiveCommentRemovedEvent({
+    required this.streamId,
+    required this.commentId,
+  });
+
+  final String streamId;
+  final String commentId;
+}
+
+class LiveReactionArrived extends ChatEvent {
+  const LiveReactionArrived({
+    required this.streamId,
+    required this.userId,
+    required this.reaction,
+  });
+
+  final String streamId;
+  final String userId;
+  final String reaction;
+}
+
+class LiveGiftArrived extends ChatEvent {
+  const LiveGiftArrived({
+    required this.streamId,
+    required this.senderName,
+    required this.giftName,
+    this.quantity = 1,
+  });
+
+  final String streamId;
+  final String senderName;
+  final String giftName;
+  final int quantity;
+}
+
+class LiveKicked extends ChatEvent {
+  const LiveKicked({required this.streamId});
+
+  final String streamId;
+}
+
+class LiveSocketError extends ChatEvent {
+  const LiveSocketError({required this.message, this.streamId, this.code});
+
+  final String message;
+  final String? streamId;
+  final String? code;
+}

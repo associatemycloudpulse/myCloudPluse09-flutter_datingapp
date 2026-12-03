@@ -10,10 +10,15 @@ import '../../domain/entities/call.dart';
 class AgoraCallEngine {
   RtcEngine? _engine;
   final _remoteUids = <int>{};
+  final _remoteMuted = <int>{};
   final _remoteController = StreamController<Set<int>>.broadcast();
+  final _remoteVideoController = StreamController<Set<int>>.broadcast();
   var _joined = false;
 
   Stream<Set<int>> get remoteUids => _remoteController.stream;
+
+  /// Remote UIDs whose camera is muted / unavailable.
+  Stream<Set<int>> get remoteVideoMutedUids => _remoteVideoController.stream;
 
   RtcEngine? get engine => _engine;
 
@@ -57,8 +62,31 @@ class AgoraCallEngine {
         },
         onUserOffline: (connection, remoteUid, reason) {
           _remoteUids.remove(remoteUid);
+          _remoteMuted.remove(remoteUid);
           _remoteController.add(Set.unmodifiable(_remoteUids));
+          _remoteVideoController.add(Set.unmodifiable(_remoteMuted));
         },
+        onUserMuteVideo: (connection, remoteUid, muted) {
+          if (muted) {
+            _remoteMuted.add(remoteUid);
+          } else {
+            _remoteMuted.remove(remoteUid);
+          }
+          _remoteVideoController.add(Set.unmodifiable(_remoteMuted));
+        },
+        onRemoteVideoStateChanged:
+            (connection, remoteUid, state, reason, elapsed) {
+              final muted =
+                  state == RemoteVideoState.remoteVideoStateStopped ||
+                  state == RemoteVideoState.remoteVideoStateFailed;
+              if (muted) {
+                _remoteMuted.add(remoteUid);
+              } else if (state == RemoteVideoState.remoteVideoStateDecoding ||
+                  state == RemoteVideoState.remoteVideoStateStarting) {
+                _remoteMuted.remove(remoteUid);
+              }
+              _remoteVideoController.add(Set.unmodifiable(_remoteMuted));
+            },
         onError: (err, msg) {
           debugPrint('Agora error $err: $msg');
         },
@@ -114,8 +142,12 @@ class AgoraCallEngine {
     _engine = null;
     _joined = false;
     _remoteUids.clear();
+    _remoteMuted.clear();
     if (!_remoteController.isClosed) {
       _remoteController.add(const {});
+    }
+    if (!_remoteVideoController.isClosed) {
+      _remoteVideoController.add(const {});
     }
     if (engine == null) return;
     try {
@@ -129,5 +161,6 @@ class AgoraCallEngine {
   Future<void> dispose() async {
     await leave();
     await _remoteController.close();
+    await _remoteVideoController.close();
   }
 }

@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../app/config/app_config.dart';
+import '../../../../core/di/core_providers.dart';
 import '../../../../core/di/repository_providers.dart';
 import '../../../../core/errors/failure.dart';
 import '../../../../core/realtime/chat_events.dart';
 import '../../../../core/realtime/chat_socket.dart';
 import '../../../../core/realtime/presence.dart';
+import '../../../../core/storage/hidden_conversations_store.dart';
 import '../../../auth/presentation/viewmodels/session_view_model.dart';
 import '../../../calls/domain/entities/call.dart';
 import '../../../onboarding/domain/entities/onboarding.dart';
@@ -46,6 +48,7 @@ class ConversationState {
 }
 
 class ConversationViewModel extends AsyncNotifier<ConversationState> {
+  Timer? _remoteTypingClear;
   ConversationViewModel(this.conversationId);
 
   final String conversationId;
@@ -65,16 +68,24 @@ class ConversationViewModel extends AsyncNotifier<ConversationState> {
       }
       _apply(event);
     });
-    ref.onDispose(sub.cancel);
+    ref.onDispose(() {
+      sub.cancel();
+      _remoteTypingClear?.cancel();
+    });
 
     final conversation = await repository.getConversation(conversationId);
     ref
         .read(presenceProvider.notifier)
         .seed(conversation.otherUser.id, conversation.otherIsOnline);
     final page = await repository.getMessages(conversationId);
+    final hidden = await _hiddenStore();
+    final visible = [
+      for (final message in page.items)
+        if (hidden.isVisible(conversationId, message.sentAt)) message,
+    ];
     final myUserId = ref.read(sessionViewModelProvider).value?.userId ?? '';
     final messages = await _mergeCallHistory(
-      page.items,
+      visible,
       myUserId: myUserId,
     );
     final incoming = messages.where(
@@ -158,6 +169,13 @@ class ConversationViewModel extends AsyncNotifier<ConversationState> {
     switch (event) {
       case MessageArrived(:final message):
         if (message.conversationId != conversationId) return current;
+        final hiddenAt = ref
+            .read(hiddenConversationsStoreProvider)
+            .value
+            ?.hiddenAt(conversationId);
+        if (hiddenAt != null && !message.sentAt.toUtc().isAfter(hiddenAt)) {
+          return current;
+        }
         final duplicate = current.messages.any(
           (item) =>
               item.id == message.id ||
@@ -165,6 +183,9 @@ class ConversationViewModel extends AsyncNotifier<ConversationState> {
                   item.clientMessageId == message.clientMessageId),
         );
         if (duplicate) return current;
+        if (message.senderId == current.conversation.otherUser.id) {
+          _remoteTypingClear?.cancel();
+        }
         return current.copyWith(
           messages: [...current.messages, message],
           otherIsTyping: message.senderId == current.conversation.otherUser.id
@@ -175,6 +196,15 @@ class ConversationViewModel extends AsyncNotifier<ConversationState> {
         if (conversationId != this.conversationId ||
             userId != current.conversation.otherUser.id) {
           return current;
+        }
+        _remoteTypingClear?.cancel();
+        if (isTyping) {
+          // Remote clients sometimes never send typing=false; auto-clear.
+          _remoteTypingClear = Timer(const Duration(seconds: 4), () {
+            final latest = state.value;
+            if (latest == null || !latest.otherIsTyping || !ref.mounted) return;
+            state = AsyncData(latest.copyWith(otherIsTyping: false));
+          });
         }
         return current.copyWith(otherIsTyping: isTyping);
       case MessagesRead(:final conversationId, :final readerId, :final upToMessageId):
@@ -225,6 +255,15 @@ class ConversationViewModel extends AsyncNotifier<ConversationState> {
       case MatchRemoved():
       case EntitlementChanged():
       case NotificationArrived():
+      case LiveStarted():
+      case LiveEndedEvent():
+      case LiveViewerCountChanged():
+      case LiveCommentArrived():
+      case LiveCommentRemovedEvent():
+      case LiveReactionArrived():
+      case LiveGiftArrived():
+      case LiveKicked():
+      case LiveSocketError():
         return current;
     }
   }
@@ -251,12 +290,19 @@ class ConversationViewModel extends AsyncNotifier<ConversationState> {
   Future<Failure?> deleteConversation() async {
     try {
       await ref.read(chatRepositoryProvider).deleteConversation(conversationId);
+      final store = await _hiddenStore();
+      await store.hide(conversationId);
       if (!ref.mounted) return null;
       ref.invalidate(conversationsViewModelProvider);
+      ref.invalidate(conversationViewModelProvider(conversationId));
       return null;
     } on Failure catch (failure) {
       return failure;
     }
+  }
+
+  Future<HiddenConversationsStore> _hiddenStore() async {
+    return ref.read(hiddenConversationsStoreProvider.future);
   }
 
   Future<Failure?> deleteMessageForMe(String messageId) async {

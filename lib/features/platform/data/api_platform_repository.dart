@@ -51,7 +51,7 @@ class ApiPlatformRepository implements PlatformRepository {
     for (final json in asJsonList(asJson(await _client.get(ApiEndpoints.blocks))['items']))
       BlockedMember(
         id: asJson(json['user'], 'user').req<String>('id'),
-        displayName: asJson(json['user'], 'user').req<String>('displayName'),
+        displayName: resolveDisplayName(asJson(json['user'], 'user')),
         blockedAt: json.reqDate('blockedAt'),
       ),
   ];

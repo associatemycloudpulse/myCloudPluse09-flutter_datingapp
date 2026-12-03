@@ -13,6 +13,7 @@ class MockDiscoveryRepository implements DiscoveryRepository {
   Future<Paginated<UserProfile>> getCandidates({
     DiscoveryFilter filter = const DiscoveryFilter(),
     PageRequest page = const PageRequest(limit: 10),
+    String? search,
   }) => _backend.run('getCandidates', () {
     if (_backend.settings.forceEmpty) {
       return const Paginated<UserProfile>.empty();
@@ -22,10 +23,20 @@ class MockDiscoveryRepository implements DiscoveryRepository {
       ..._backend.matchedUserIds,
       ..._backend.blockedIds,
     };
+    final q = search?.trim().toLowerCase() ?? '';
     final candidates = _backend.profiles.values
         .where((p) => !excluded.contains(p.id))
         .where((p) => p.age >= filter.minAge && p.age <= filter.maxAge)
         .where((p) => (p.distanceKm ?? 0) <= filter.maxDistanceKm)
+        .where((p) {
+          if (q.isEmpty) return true;
+          final name = p.displayName.toLowerCase();
+          final id = p.id.toLowerCase();
+          return name.startsWith(q) ||
+              name.contains(q) ||
+              id.startsWith(q) ||
+              id.contains(q);
+        })
         .toList();
     final start = int.tryParse(page.cursor ?? '') ?? 0;
     final end = (start + page.limit).clamp(0, candidates.length);

@@ -14,10 +14,15 @@ const _mockAvatarScheme = 'mock://avatar/';
 ///
 /// Prefetching and display must use this same function so the cache key
 /// matches and a prefetched photo appears without a loading frame.
-ImageProvider? profileImageProvider(String? url) {
+ImageProvider? profileImageProvider(String? url, {String? cacheKey}) {
   if (url == null || url.isEmpty) return null;
   if (url.startsWith('https://') || url.startsWith('http://')) {
-    return NetworkImage(url);
+    final resolved = (cacheKey == null || cacheKey.isEmpty)
+        ? url
+        : url.contains('?')
+        ? '$url&v=$cacheKey'
+        : '$url?v=$cacheKey';
+    return NetworkImage(resolved);
   }
   if (url.startsWith('file://')) {
     return FileImage(File(Uri.parse(url).toFilePath()));
@@ -41,6 +46,14 @@ Future<void> prefetchProfilePhoto(BuildContext context, String? url) async {
   final provider = profileImageProvider(url);
   if (provider == null) return;
   await precacheImage(provider, context, onError: (_, _) {});
+}
+
+/// Drop a cached network photo so a replaced CDN URL refreshes immediately.
+Future<void> evictProfilePhoto(String? url) async {
+  final provider = profileImageProvider(url);
+  if (provider is NetworkImage) {
+    await provider.evict();
+  }
 }
 
 /// Profile photo with a loading state and an initials fallback when the URL

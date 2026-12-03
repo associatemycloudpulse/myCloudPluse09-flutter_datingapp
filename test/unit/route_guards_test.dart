@@ -30,12 +30,14 @@ void main() {
     expect(redirect(const AsyncLoading(), RoutePaths.splash), isNull);
   });
 
-  test('signed out can use welcome and sign-in only', () {
-    expect(redirect(signedOut, RoutePaths.splash), RoutePaths.welcome);
-    expect(redirect(signedOut, RoutePaths.discover), RoutePaths.welcome);
-    expect(redirect(signedOut, RoutePaths.onboarding), RoutePaths.welcome);
+  test('signed out lands on sign-in after splash (welcome optional)', () {
+    expect(redirect(signedOut, RoutePaths.splash), RoutePaths.signIn);
+    expect(redirect(signedOut, RoutePaths.discover), RoutePaths.signIn);
+    expect(redirect(signedOut, RoutePaths.onboarding), RoutePaths.signIn);
     expect(redirect(signedOut, RoutePaths.welcome), isNull);
     expect(redirect(signedOut, RoutePaths.signIn), isNull);
+    expect(redirect(signedOut, RoutePaths.signUp), isNull);
+    expect(redirect(signedOut, RoutePaths.forgotPassword), isNull);
   });
 
   test('a new account is held on onboarding', () {
@@ -44,15 +46,17 @@ void main() {
     expect(redirect(newUser, RoutePaths.onboarding), isNull);
   });
 
-  test('onboarded users leave splash, welcome, sign-in and onboarding', () {
+  test('onboarded users leave splash and auth routes', () {
     for (final path in [
       RoutePaths.splash,
       RoutePaths.welcome,
       RoutePaths.signIn,
+      RoutePaths.signUp,
       RoutePaths.onboarding,
     ]) {
       expect(redirect(session, path), RoutePaths.discover, reason: path);
     }
+    expect(redirect(session, RoutePaths.forgotPassword), isNull);
     expect(redirect(session, RoutePaths.matches), isNull);
   });
 

@@ -4,6 +4,7 @@ import '../../../../core/di/core_providers.dart';
 import '../../../../core/di/repository_providers.dart';
 import '../../../../core/errors/failure.dart';
 import '../../../auth/domain/legal.dart';
+import '../../../auth/presentation/providers/signup_draft_provider.dart';
 import '../../../auth/presentation/viewmodels/session_view_model.dart';
 import '../../../profile/domain/entities/user_profile.dart';
 import '../../data/services/location_service.dart';
@@ -153,7 +154,13 @@ class OnboardingViewModel extends Notifier<OnboardingState> {
   var _nextPhotoKey = 0;
 
   @override
-  OnboardingState build() => const OnboardingState();
+  OnboardingState build() {
+    final draft = ref.watch(signupDraftProvider);
+    return OnboardingState(
+      displayName: draft.displayName ?? '',
+      dateOfBirth: draft.dateOfBirth,
+    );
+  }
 
   void submitName(String name) {
     final error = ProfileRules.nameError(name);
@@ -161,8 +168,10 @@ class OnboardingViewModel extends Notifier<OnboardingState> {
       state = state.copyWith(failure: _validation(error));
       return;
     }
+    final draftDob = ref.read(signupDraftProvider).dateOfBirth;
     state = state.copyWith(
       displayName: name.trim(),
+      dateOfBirth: state.dateOfBirth ?? draftDob,
       step: OnboardingStep.birthday,
     );
   }
@@ -467,6 +476,7 @@ class OnboardingViewModel extends Notifier<OnboardingState> {
             ),
           );
       if (!ref.mounted) return;
+      ref.read(signupDraftProvider.notifier).clear();
       ref.read(sessionViewModelProvider.notifier).onboardingCompleted();
     } on Failure catch (failure) {
       if (!ref.mounted) return;
@@ -474,6 +484,7 @@ class OnboardingViewModel extends Notifier<OnboardingState> {
         case ErrorCode.accountIneligible:
           state = state.copyWith(isSubmitting: false, isIneligible: true);
         case ErrorCode.conflict:
+          ref.read(signupDraftProvider.notifier).clear();
           ref.read(sessionViewModelProvider.notifier).onboardingCompleted();
         default:
           state = state.copyWith(isSubmitting: false, failure: failure);

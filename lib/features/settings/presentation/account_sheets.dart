@@ -1,21 +1,32 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../app/router/app_router.dart';
 import '../../../app/router/route_names.dart';
+import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_spacing.dart';
 import '../../../core/di/repository_providers.dart';
 import '../../../core/errors/failure.dart';
+import '../../../core/network/pagination.dart';
+import '../../../core/widgets/profile_avatar.dart';
 import '../../../core/widgets/top_snack.dart';
 import '../../auth/presentation/viewmodels/session_view_model.dart';
-import '../../discovery/domain/entities/discovery_filter.dart';
+import '../../chat/data/message_requests_store.dart';
+import '../../chat/presentation/open_chat.dart' show openChatWithMember;
 import '../../chat/presentation/viewmodels/conversations_view_model.dart';
+import '../../discovery/domain/entities/discovery_filter.dart';
 import '../../discovery/presentation/viewmodels/discovery_view_model.dart';
+import '../../discovery/presentation/widgets/profile_card.dart';
 import '../../matches/presentation/viewmodels/matches_view_model.dart';
 import '../../onboarding/data/services/photo_picker.dart';
 import '../../platform/domain/platform_models.dart';
 import '../../profile/domain/entities/login_activity.dart';
 import '../../profile/domain/entities/user_profile.dart';
+import '../../profile/domain/profile_completion.dart';
 import '../../profile/presentation/viewmodels/my_profile_view_model.dart';
 
 const reportReasons = <String, String>{
@@ -52,17 +63,7 @@ class _SheetHeader extends StatelessWidget {
 
 void showFailure(BuildContext context, Object error) {
   final message = error is Failure ? error.message : 'Something went wrong.';
-  final height = MediaQuery.sizeOf(context).height;
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.only(left: 12, right: 12, bottom: height - 120),
-        dismissDirection: DismissDirection.up,
-      ),
-    );
+  showTopSnackBar(context, message);
 }
 
 Future<String?> pickReportReason(BuildContext context) {
@@ -156,8 +157,259 @@ Future<void> reportMember(
   }
 }
 
-class DiscoverySettingsSheet extends ConsumerStatefulWidget {
-  const DiscoverySettingsSheet({super.key, required this.preferences});
+class MemberNameSearchSheet extends ConsumerStatefulWidget {
+  const MemberNameSearchSheet({super.key});
+
+  static Future<void> show(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const MemberNameSearchSheet(),
+    );
+  }
+
+  @override
+  ConsumerState<MemberNameSearchSheet> createState() =>
+      _MemberNameSearchSheetState();
+}
+
+/// Cached member directory for instant local search suggestions.
+/// Kept alive and built from fast local sources only (no discovery wait).
+final memberSearchCatalogProvider =
+    FutureProvider<List<UserProfile>>((ref) async {
+  ref.keepAlive();
+  final seen = <String>{};
+  final found = <UserProfile>[];
+  void consider(UserProfile? profile) {
+    if (profile == null || profile.id.isEmpty || !seen.add(profile.id)) return;
+    found.add(profile);
+  }
+
+  final matchesFuture = ref
+      .read(matchRepositoryProvider)
+      .getMatches(page: const PageRequest(limit: 50));
+  final chatsFuture = ref
+      .read(chatRepositoryProvider)
+      .getConversations(page: const PageRequest(limit: 50));
+  final receivedFuture = ref
+      .read(platformRepositoryProvider)
+      .likesReceived()
+      .catchError((_) => <LikedPerson>[]);
+  final sentFuture = ref
+      .read(platformRepositoryProvider)
+      .likesSent()
+      .catchError((_) => <LikedPerson>[]);
+
+  final matches = await matchesFuture;
+  final chats = await chatsFuture;
+  final received = await receivedFuture;
+  final sent = await sentFuture;
+
+  for (final match in matches.items) {
+    consider(match.otherUser);
+  }
+  for (final conversation in chats.items) {
+    consider(conversation.otherUser);
+  }
+  for (final like in received) {
+    consider(like.user);
+  }
+  for (final like in sent) {
+    consider(like.user);
+  }
+
+  found.sort(
+    (a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
+  );
+  return found;
+});
+
+class _MemberNameSearchSheetState extends ConsumerState<MemberNameSearchSheet> {
+  final _controller = TextEditingController();
+  var _query = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  int _rank(UserProfile profile, String query) {
+    final name = profile.displayName.toLowerCase();
+    if (name == query) return 0;
+    if (name.startsWith(query)) return 1;
+    if (name.split(RegExp(r'\s+')).any((part) => part.startsWith(query))) {
+      return 2;
+    }
+    if (name.contains(query)) return 3;
+    return 4;
+  }
+
+  bool _matchesQuery(UserProfile profile, String query) {
+    final name = profile.displayName.toLowerCase();
+    return name.startsWith(query) ||
+        name.contains(query) ||
+        name.split(RegExp(r'\s+')).any((part) => part.startsWith(query));
+  }
+
+  List<UserProfile> _filter(List<UserProfile> catalog, String raw) {
+    final query = raw.trim().toLowerCase();
+    if (query.isEmpty) return const [];
+    final hits = [
+      for (final profile in catalog)
+        if (_matchesQuery(profile, query)) profile,
+    ]..sort((a, b) => _rank(a, query).compareTo(_rank(b, query)));
+    return hits.take(40).toList();
+  }
+
+  Future<void> _openProfile(UserProfile profile) async {
+    await ProfileDetailsSheet.show(
+      context,
+      profile,
+      onMessage: () => openChatWithMember(ref, profile, tryLikeBack: true),
+      onBlock: () =>
+          blockMember(context, ref, profile.id, profile.displayName),
+      onReport: () => reportMember(context, ref, userId: profile.id),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final catalog = ref.watch(memberSearchCatalogProvider);
+    final results = catalog.maybeWhen(
+      data: (items) => _filter(items, _query),
+      orElse: () => const <UserProfile>[],
+    );
+    final loading = catalog.isLoading;
+    final query = _query.trim();
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.92,
+      builder: (context, scrollController) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: AppSpacing.lg,
+            right: AppSpacing.lg,
+            top: AppSpacing.md,
+            bottom: MediaQuery.viewInsetsOf(context).bottom + AppSpacing.md,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _SheetHeader('Search members'),
+              TextField(
+                controller: _controller,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                decoration: const InputDecoration(
+                  labelText: 'Name',
+                  hintText: 'Type a name',
+                  prefixIcon: Icon(Icons.search_rounded),
+                ),
+                onChanged: (value) => setState(() => _query = value),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              if (loading)
+                const LinearProgressIndicator(minHeight: 2)
+              else
+                const SizedBox(height: 2),
+              if (catalog.hasError) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  catalog.error is Failure
+                      ? (catalog.error! as Failure).message
+                      : 'Could not load members.',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              if (!loading &&
+                  query.isNotEmpty &&
+                  results.isEmpty &&
+                  catalog.hasValue) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'No members found for that name.',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.sm),
+              Expanded(
+                child: query.isEmpty
+                    ? Center(
+                        child: Text(
+                          loading
+                              ? 'Loading members…'
+                              : 'Type a name for instant suggestions.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        controller: scrollController,
+                        itemCount: results.length,
+                        itemBuilder: (context, index) {
+                          final profile = results[index];
+                          final meta = [
+                            if (profile.age > 0) '${profile.age}',
+                            if (profile.city.trim().isNotEmpty)
+                              profile.city.trim(),
+                          ].join(' · ');
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: ProfileAvatar(
+                              name: profile.displayName,
+                              url: profile.primaryPhotoUrl,
+                              size: 44,
+                            ),
+                            title: Text(profile.displayName),
+                            subtitle: meta.isEmpty ? null : Text(meta),
+                            trailing: IconButton(
+                              tooltip: 'Message',
+                              onPressed: () => openChatWithMember(
+                                ref,
+                                profile,
+                                tryLikeBack: true,
+                              ),
+                              icon: const Icon(Icons.chat_bubble_rounded),
+                            ),
+                            onTap: () => _openProfile(profile),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+Future<void> _saveDiscoveryPreferences(
+  WidgetRef ref,
+  DatingPreferences preferences,
+) async {
+  await ref.read(profileRepositoryProvider).updatePreferences(preferences);
+  ref.read(discoveryFilterProvider.notifier).apply(
+    DiscoveryFilter(
+      minAge: preferences.minAge,
+      maxAge: preferences.maxAge,
+      maxDistanceKm: preferences.maxDistanceKm,
+    ),
+  );
+  ref
+    ..invalidate(myProfileViewModelProvider)
+    ..invalidate(discoveryViewModelProvider);
+}
+
+class DiscoveryAgeSheet extends ConsumerStatefulWidget {
+  const DiscoveryAgeSheet({super.key, required this.preferences});
 
   final DatingPreferences preferences;
 
@@ -166,48 +418,59 @@ class DiscoverySettingsSheet extends ConsumerStatefulWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => DiscoverySettingsSheet(preferences: preferences),
+      builder: (_) => DiscoveryAgeSheet(preferences: preferences),
     );
   }
 
   @override
-  ConsumerState<DiscoverySettingsSheet> createState() =>
-      _DiscoverySettingsSheetState();
+  ConsumerState<DiscoveryAgeSheet> createState() => _DiscoveryAgeSheetState();
 }
 
-class _DiscoverySettingsSheetState extends ConsumerState<DiscoverySettingsSheet> {
-  late RangeValues _age;
-  late double _distance;
-  late ShowMe _showMe;
+class _DiscoveryAgeSheetState extends ConsumerState<DiscoveryAgeSheet> {
+  late final TextEditingController _min;
+  late final TextEditingController _max;
   var _saving = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _age = RangeValues(
-      widget.preferences.minAge.toDouble(),
-      widget.preferences.maxAge.toDouble(),
-    );
-    _distance = widget.preferences.maxDistanceKm.toDouble();
-    _showMe = widget.preferences.showMe;
+    _min = TextEditingController(text: '${widget.preferences.minAge}');
+    _max = TextEditingController(text: '${widget.preferences.maxAge}');
+  }
+
+  @override
+  void dispose() {
+    _min.dispose();
+    _max.dispose();
+    super.dispose();
   }
 
   Future<void> _save() async {
-    setState(() => _saving = true);
-    final preferences = DatingPreferences(
-      minAge: _age.start.round(),
-      maxAge: _age.end.round(),
-      maxDistanceKm: _distance.round(),
-      showMe: _showMe,
-    );
+    final minAge = int.tryParse(_min.text.trim());
+    final maxAge = int.tryParse(_max.text.trim());
+    if (minAge == null || maxAge == null || minAge < 18 || maxAge > 99) {
+      setState(() => _error = 'Enter ages between 18 and 99.');
+      return;
+    }
+    if (minAge > maxAge) {
+      setState(() => _error = 'Minimum age cannot be greater than maximum.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
-      await ref.read(profileRepositoryProvider).updatePreferences(preferences);
-      ref.read(discoveryFilterProvider.notifier).apply(DiscoveryFilter(
-        minAge: preferences.minAge,
-        maxAge: preferences.maxAge,
-        maxDistanceKm: preferences.maxDistanceKm,
-      ));
-      ref.invalidate(myProfileViewModelProvider);
+      await _saveDiscoveryPreferences(
+        ref,
+        DatingPreferences(
+          minAge: minAge,
+          maxAge: maxAge,
+          maxDistanceKm: widget.preferences.maxDistanceKm,
+          showMe: widget.preferences.showMe,
+        ),
+      );
       if (mounted) Navigator.pop(context);
     } catch (error) {
       if (mounted) showFailure(context, error);
@@ -218,7 +481,119 @@ class _DiscoverySettingsSheetState extends ConsumerState<DiscoverySettingsSheet>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.lg + bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _SheetHeader('Age'),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _min,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(2),
+                  ],
+                  decoration: const InputDecoration(labelText: 'Min age'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: TextField(
+                  controller: _max,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(2),
+                  ],
+                  decoration: const InputDecoration(labelText: 'Max age'),
+                ),
+              ),
+            ],
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.lg),
+          FilledButton(
+            onPressed: _saving ? null : _save,
+            child: Text(_saving ? 'Saving…' : 'Save'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DiscoveryDistanceSheet extends ConsumerStatefulWidget {
+  const DiscoveryDistanceSheet({super.key, required this.preferences});
+
+  final DatingPreferences preferences;
+
+  static Future<void> show(BuildContext context, DatingPreferences preferences) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => DiscoveryDistanceSheet(preferences: preferences),
+    );
+  }
+
+  @override
+  ConsumerState<DiscoveryDistanceSheet> createState() =>
+      _DiscoveryDistanceSheetState();
+}
+
+class _DiscoveryDistanceSheetState
+    extends ConsumerState<DiscoveryDistanceSheet> {
+  late double _distance;
+  var _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _distance = widget.preferences.maxDistanceKm
+        .clamp(1, 160)
+        .toDouble();
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await _saveDiscoveryPreferences(
+        ref,
+        DatingPreferences(
+          minAge: widget.preferences.minAge,
+          maxAge: widget.preferences.maxAge,
+          maxDistanceKm: _distance.round(),
+          showMe: widget.preferences.showMe,
+        ),
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) showFailure(context, error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
@@ -230,25 +605,93 @@ class _DiscoverySettingsSheetState extends ConsumerState<DiscoverySettingsSheet>
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _SheetHeader('Discovery'),
+          const _SheetHeader('Maximum distance'),
           const SizedBox(height: AppSpacing.md),
-          Text('Age ${_age.start.round()}–${_age.end.round()}'),
-          RangeSlider(
-            values: _age,
-            min: 18,
-            max: 99,
-            divisions: 81,
-            onChanged: (value) => setState(() => _age = value),
-          ),
           Text('Distance ${_distance.round()} km'),
           Slider(
             value: _distance,
             min: 1,
             max: 160,
             divisions: 159,
+            label: '${_distance.round()} km',
             onChanged: (value) => setState(() => _distance = value),
           ),
-          const SizedBox(height: AppSpacing.sm),
+          const SizedBox(height: AppSpacing.lg),
+          FilledButton(
+            onPressed: _saving ? null : _save,
+            child: Text(_saving ? 'Saving…' : 'Save'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DiscoveryInterestSheet extends ConsumerStatefulWidget {
+  const DiscoveryInterestSheet({super.key, required this.preferences});
+
+  final DatingPreferences preferences;
+
+  static Future<void> show(BuildContext context, DatingPreferences preferences) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => DiscoveryInterestSheet(preferences: preferences),
+    );
+  }
+
+  @override
+  ConsumerState<DiscoveryInterestSheet> createState() =>
+      _DiscoveryInterestSheetState();
+}
+
+class _DiscoveryInterestSheetState
+    extends ConsumerState<DiscoveryInterestSheet> {
+  late ShowMe _showMe;
+  var _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _showMe = widget.preferences.showMe;
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await _saveDiscoveryPreferences(
+        ref,
+        DatingPreferences(
+          minAge: widget.preferences.minAge,
+          maxAge: widget.preferences.maxAge,
+          maxDistanceKm: widget.preferences.maxDistanceKm,
+          showMe: _showMe,
+        ),
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) showFailure(context, error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.lg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _SheetHeader('Interested in'),
+          const SizedBox(height: AppSpacing.md),
           SegmentedButton<ShowMe>(
             segments: const [
               ButtonSegment(value: ShowMe.women, label: Text('Women')),
@@ -256,13 +699,94 @@ class _DiscoverySettingsSheetState extends ConsumerState<DiscoverySettingsSheet>
               ButtonSegment(value: ShowMe.everyone, label: Text('Everyone')),
             ],
             selected: {_showMe},
-            onSelectionChanged: (value) => setState(() => _showMe = value.first),
+            onSelectionChanged: (value) =>
+                setState(() => _showMe = value.first),
           ),
           const SizedBox(height: AppSpacing.lg),
           FilledButton(
             onPressed: _saving ? null : _save,
             child: Text(_saving ? 'Saving…' : 'Save'),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class ProfileCompletionSheet extends StatelessWidget {
+  const ProfileCompletionSheet({super.key, required this.me});
+
+  final MyProfile me;
+
+  static Future<void> show(BuildContext context, MyProfile me) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => ProfileCompletionSheet(me: me),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final items = ProfileCompletion.items(me);
+    final percent = ProfileCompletion.percent(me);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.md,
+        AppSpacing.lg,
+        AppSpacing.lg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SheetHeader('Profile complete — $percent%'),
+          const SizedBox(height: AppSpacing.sm),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: percent / 100,
+              minHeight: 8,
+              backgroundColor: theme.colorScheme.surfaceContainerHighest,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          for (final item in items)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: Icon(
+                item.done ? Icons.check_circle : Icons.error_outline,
+                color: item.done
+                    ? const Color(0xFF2E7D32)
+                    : theme.colorScheme.error,
+              ),
+              title: Text(
+                item.label,
+                style: TextStyle(
+                  color: item.done ? null : theme.colorScheme.error,
+                  fontWeight: item.done ? FontWeight.w500 : FontWeight.w700,
+                ),
+              ),
+              trailing: Text(
+                item.done ? 'Completed' : 'Pending',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: item.done
+                      ? const Color(0xFF2E7D32)
+                      : theme.colorScheme.error,
+                ),
+              ),
+              onTap: item.done
+                  ? null
+                  : () {
+                      Navigator.pop(context);
+                      EditProfileSheet.show(context, me.profile);
+                    },
+            ),
         ],
       ),
     );
@@ -450,16 +974,62 @@ class _LikesSheetState extends ConsumerState<LikesSheet>
             child: Text(received ? 'No likes yet.' : 'No sent likes yet.'),
           );
         }
+        if (received) {
+          for (final person in people) {
+            unawaited(
+              ref
+                  .read(messageRequestsProvider.notifier)
+                  .upsertIncomingFromLike(person.user),
+            );
+          }
+        }
         return ListView.builder(
           controller: controller,
           itemCount: people.length,
           itemBuilder: (context, index) {
             final person = people[index];
+            final user = person.user;
+            final meta = [
+              if (user.age > 0) '${user.age}',
+              if (user.city.trim().isNotEmpty) user.city.trim(),
+              person.action,
+            ].join(' · ');
             return ListTile(
-              title: Text(person.user.displayName),
-              subtitle: Text(
-                '${person.user.age} · ${person.user.city} · ${person.action}',
+              leading: ProfileAvatar(
+                name: user.displayName,
+                url: user.primaryPhotoUrl,
+                size: 48,
               ),
+              title: Text(user.displayName),
+              subtitle: Text(meta),
+              trailing: IconButton(
+                tooltip: received ? 'Accept & message' : 'Message request',
+                onPressed: () => openChatWithMember(
+                  ref,
+                  user,
+                  tryLikeBack: received,
+                ),
+                icon: const Icon(Icons.chat_bubble_rounded),
+              ),
+              onTap: () async {
+                await ProfileDetailsSheet.show(
+                  context,
+                  user,
+                  onMessage: () => openChatWithMember(
+                    ref,
+                    user,
+                    tryLikeBack: received,
+                  ),
+                  onBlock: () => blockMember(
+                    context,
+                    ref,
+                    user.id,
+                    user.displayName,
+                  ),
+                  onReport: () =>
+                      reportMember(context, ref, userId: user.id),
+                );
+              },
             );
           },
         );
@@ -1123,6 +1693,147 @@ class _NotificationSettingsSheetState
   }
 }
 
+class SafetyCenterSheet extends StatelessWidget {
+  const SafetyCenterSheet({super.key});
+
+  static Future<void> show(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const SafetyCenterSheet(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.md,
+        AppSpacing.lg,
+        AppSpacing.lg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _SheetHeader('Safety Center'),
+          Text(
+            'Share only what feels right. Take your time. Stay in control with '
+            'block and report tools whenever you need them.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          _SafetyTip(
+            icon: Icons.verified_user_outlined,
+            title: 'Meet at your own pace',
+            body: 'Keep early chats on Dating Cloud. Never share OTPs, bank '
+                'details, or sensitive documents.',
+          ),
+          _SafetyTip(
+            icon: Icons.visibility_off_outlined,
+            title: 'Protect your privacy',
+            body: 'Choose what appears on your profile. You can update photos, '
+                'bio, and preferences anytime.',
+          ),
+          _SafetyTip(
+            icon: Icons.report_outlined,
+            title: 'Block and report',
+            body: 'If someone makes you uncomfortable, block them and send a '
+                'report from their profile or chat.',
+          ),
+          const SizedBox(height: AppSpacing.md),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.block),
+            title: const Text('Blocked people'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.pop(context);
+              BlockedSheet.show(context);
+            },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.help_outline),
+            title: const Text('Help & FAQs'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.pop(context);
+              HelpSheet.show(context);
+            },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.policy_outlined),
+            title: const Text('Privacy policy'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.pop(context);
+              // ignore: use_build_context_synchronously
+              GoRouter.of(context).push(RoutePaths.privacy);
+            },
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+      ),
+    );
+  }
+}
+
+class _SafetyTip extends StatelessWidget {
+  const _SafetyTip({
+    required this.icon,
+    required this.title,
+    required this.body,
+  });
+
+  final IconData icon;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: AppColors.primary),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  body,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class BlockedSheet extends ConsumerStatefulWidget {
   const BlockedSheet({super.key});
 
@@ -1216,48 +1927,69 @@ Future<void> confirmDeleteAccount(BuildContext context, WidgetRef ref) async {
   final confirmed = await showDialog<bool>(
     context: context,
     useRootNavigator: true,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('Delete account?'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Your profile is hidden now and permanently deleted after 14 days. '
-              'Signing in again during that period cancels the deletion.',
+    builder: (dialogContext) {
+      var canDelete = false;
+      void refreshCanDelete(VoidCallback setLocal) {
+        final ready =
+            reasonController.text.trim().isNotEmpty ||
+            feedbackController.text.trim().isNotEmpty;
+        if (ready != canDelete) {
+          canDelete = ready;
+          setLocal();
+        }
+      }
+
+      return StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: const Text('Delete account?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Your profile is hidden now and permanently deleted after 14 days. '
+                  'Signing in again during that period cancels the deletion.',
+                ),
+                const SizedBox(height: AppSpacing.md),
+                TextField(
+                  controller: reasonController,
+                  maxLength: 100,
+                  decoration: const InputDecoration(
+                    labelText: 'Reason',
+                    hintText: 'Why are you leaving?',
+                  ),
+                  onChanged: (_) => refreshCanDelete(() => setLocal(() {})),
+                ),
+                TextField(
+                  controller: feedbackController,
+                  maxLength: 1000,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'Feedback',
+                    hintText: 'Optional details — reason or feedback is enough',
+                  ),
+                  onChanged: (_) => refreshCanDelete(() => setLocal(() {})),
+                ),
+              ],
             ),
-            const SizedBox(height: AppSpacing.md),
-            TextField(
-              controller: reasonController,
-              maxLength: 100,
-              decoration: const InputDecoration(
-                labelText: 'Reason (optional)',
-              ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
             ),
-            TextField(
-              controller: feedbackController,
-              maxLength: 1000,
-              minLines: 2,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'Feedback (optional)',
-              ),
+            FilledButton(
+              onPressed: canDelete
+                  ? () => Navigator.pop(dialogContext, true)
+                  : null,
+              child: const Text('Delete account'),
             ),
           ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('Delete'),
-        ),
-      ],
-    ),
+      );
+    },
   );
   final reason = reasonController.text;
   final feedback = feedbackController.text;
@@ -1324,11 +2056,73 @@ Future<void> signOutEverywhere(WidgetRef ref) async {
 
 Future<void> addProfilePhoto(BuildContext context, WidgetRef ref) async {
   try {
+    final previous = ref.read(myProfileViewModelProvider).value;
     final image = await ref.read(photoPickerProvider).pickFromGallery();
     if (image == null) return;
     final uploaded = await ref.read(onboardingRepositoryProvider).uploadPhoto(image);
     await ref.read(profileRepositoryProvider).addPhoto(uploaded.mediaId);
-    ref.invalidate(myProfileViewModelProvider);
+    await evictProfilePhoto(previous?.profile.primaryPhotoUrl);
+    for (final url in previous?.profile.photoUrls ?? const <String>[]) {
+      await evictProfilePhoto(url);
+    }
+    ref
+      ..invalidate(myProfileViewModelProvider)
+      ..invalidate(discoveryViewModelProvider);
+  } catch (error) {
+    if (context.mounted) showFailure(context, error);
+  }
+}
+
+/// Replace only the primary/avatar photo — does not grow "My photos".
+Future<void> changeProfilePhoto(BuildContext context, WidgetRef ref) async {
+  try {
+    final previous = ref.read(myProfileViewModelProvider).value;
+    final image = await ref.read(photoPickerProvider).pickFromGallery();
+    if (image == null) return;
+    final uploaded = await ref
+        .read(onboardingRepositoryProvider)
+        .uploadPhoto(image);
+    final profileRepo = ref.read(profileRepositoryProvider);
+    final ids = previous?.profile.photoIds ?? const <String>[];
+    final oldPrimary = ids.isEmpty ? null : ids.first;
+
+    if (oldPrimary == null) {
+      await profileRepo.addPhoto(uploaded.mediaId);
+    } else if (ids.length >= 6) {
+      // Full gallery: free the primary slot, then put the new photo first.
+      await profileRepo.removePhoto(oldPrimary);
+      final updated = await profileRepo.addPhoto(uploaded.mediaId);
+      final newId = updated.profile.photoIds.last;
+      final ordered = [
+        newId,
+        for (final id in updated.profile.photoIds)
+          if (id != newId) id,
+      ];
+      await profileRepo.reorderPhotos(ordered);
+    } else {
+      // Add briefly, move to primary, then drop the old primary → same count.
+      final updated = await profileRepo.addPhoto(uploaded.mediaId);
+      final newId = updated.profile.photoIds.last;
+      await profileRepo.reorderPhotos([
+        newId,
+        for (final id in updated.profile.photoIds)
+          if (id != newId) id,
+      ]);
+      await profileRepo.removePhoto(oldPrimary);
+    }
+
+    await evictProfilePhoto(previous?.profile.primaryPhotoUrl);
+    for (final url in previous?.profile.photoUrls ?? const <String>[]) {
+      await evictProfilePhoto(url);
+    }
+    ref
+      ..invalidate(myProfileViewModelProvider)
+      ..invalidate(discoveryViewModelProvider);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile picture updated.')),
+      );
+    }
   } catch (error) {
     if (context.mounted) showFailure(context, error);
   }
@@ -1340,8 +2134,15 @@ Future<void> removeProfilePhoto(
   String photoId,
 ) async {
   try {
+    final previous = ref.read(myProfileViewModelProvider).value;
     await ref.read(profileRepositoryProvider).removePhoto(photoId);
-    ref.invalidate(myProfileViewModelProvider);
+    await evictProfilePhoto(previous?.profile.primaryPhotoUrl);
+    for (final url in previous?.profile.photoUrls ?? const <String>[]) {
+      await evictProfilePhoto(url);
+    }
+    ref
+      ..invalidate(myProfileViewModelProvider)
+      ..invalidate(discoveryViewModelProvider);
   } catch (error) {
     if (context.mounted) showFailure(context, error);
   }

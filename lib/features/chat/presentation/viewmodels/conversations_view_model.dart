@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/di/core_providers.dart';
 import '../../../../core/di/repository_providers.dart';
 import '../../../../core/network/pagination.dart';
 import '../../../../core/realtime/chat_events.dart';
@@ -70,6 +71,11 @@ class ConversationsViewModel extends AsyncNotifier<List<Conversation>> {
   }
 
   void _applyMessage(List<Conversation> current, Message message) {
+    final hidden = ref.read(hiddenConversationsStoreProvider).value;
+    if (hidden != null &&
+        !hidden.isVisible(message.conversationId, message.sentAt)) {
+      return;
+    }
     final next = [
       for (final conversation in current)
         if (conversation.id == message.conversationId)

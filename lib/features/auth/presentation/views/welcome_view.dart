@@ -115,7 +115,17 @@ class _WelcomeViewState extends State<WelcomeView> {
                       foregroundColor: AppColors.darkGray,
                     ),
                     onPressed: () => context.push(RoutePaths.signIn),
-                    child: const Text('Get started'),
+                    child: const Text('Sign in'),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  OutlinedButton(
+                    key: const Key('welcome.signUp'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.white,
+                      side: const BorderSide(color: AppColors.white),
+                    ),
+                    onPressed: () => context.push(RoutePaths.signUp),
+                    child: const Text('Create account'),
                   ),
                 ],
               ),

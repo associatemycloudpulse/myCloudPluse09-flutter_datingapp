@@ -25,6 +25,22 @@ abstract class ChatSocket {
 
   void typing(String conversationId, bool isTyping);
 
+  /// Lobby feed: receive `live:started` / `live:ended`.
+  void liveSubscribe();
+
+  void liveUnsubscribe();
+
+  /// Join the stream room after REST `/join` (or as host).
+  void liveJoin(String streamId);
+
+  void liveLeave(String streamId);
+
+  void liveHeartbeat(String streamId);
+
+  void liveComment(String streamId, String text);
+
+  void liveReaction(String streamId, {String reaction = 'LIKE'});
+
   void dispose();
 }
 
@@ -42,6 +58,27 @@ class DisabledChatSocket implements ChatSocket {
 
   @override
   void typing(String conversationId, bool isTyping) {}
+
+  @override
+  void liveSubscribe() {}
+
+  @override
+  void liveUnsubscribe() {}
+
+  @override
+  void liveJoin(String streamId) {}
+
+  @override
+  void liveLeave(String streamId) {}
+
+  @override
+  void liveHeartbeat(String streamId) {}
+
+  @override
+  void liveComment(String streamId, String text) {}
+
+  @override
+  void liveReaction(String streamId, {String reaction = 'LIKE'}) {}
 
   @override
   void dispose() {
@@ -105,6 +142,15 @@ class ApiChatSocket implements ChatSocket {
       ..on('call:missed', (data) => _onCall(data, CallMissed.new))
       ..on('call:busy', (data) => _onCall(data, CallBusy.new))
       ..on('notification:new', _onNotification)
+      ..on('live:started', _onLiveStarted)
+      ..on('live:ended', _onLiveEnded)
+      ..on('live:viewer_count', _onLiveViewerCount)
+      ..on('live:comment', _onLiveComment)
+      ..on('live:comment_removed', _onLiveCommentRemoved)
+      ..on('live:reaction', _onLiveReaction)
+      ..on('live:gift', _onLiveGift)
+      ..on('live:kicked', _onLiveKicked)
+      ..on('live:error', _onLiveError)
       ..on('session:expired', (_) => _refresh())
       ..connect();
   }
@@ -141,9 +187,210 @@ class ApiChatSocket implements ChatSocket {
   }
 
   @override
+  void liveSubscribe() => _socket?.emit('live:subscribe');
+
+  @override
+  void liveUnsubscribe() => _socket?.emit('live:unsubscribe');
+
+  @override
+  void liveJoin(String streamId) {
+    _socket?.emit('live:join', {'streamId': streamId});
+  }
+
+  @override
+  void liveLeave(String streamId) {
+    _socket?.emit('live:leave', {'streamId': streamId});
+  }
+
+  @override
+  void liveHeartbeat(String streamId) {
+    _socket?.emit('live:heartbeat', {'streamId': streamId});
+  }
+
+  @override
+  void liveComment(String streamId, String text) {
+    _socket?.emit('live:comment', {'streamId': streamId, 'text': text});
+  }
+
+  @override
+  void liveReaction(String streamId, {String reaction = 'LIKE'}) {
+    _socket?.emit('live:reaction', {
+      'streamId': streamId,
+      'reaction': reaction,
+    });
+  }
+
+  @override
   void dispose() {
     disconnect();
     _events.close();
+  }
+
+  void _onLiveStarted(dynamic data) {
+    final json = _map(data);
+    final streamId = json['streamId'];
+    if (streamId is! String || streamId.isEmpty) return;
+    final host = json['host'];
+    String? hostId;
+    String? hostName;
+    if (host is Map) {
+      final hostJson = _map(host);
+      final id = hostJson['id'];
+      final name = hostJson['displayName'] ?? hostJson['name'];
+      if (id is String) hostId = id;
+      if (name is String) hostName = name;
+    }
+    _add(
+      LiveStarted(
+        streamId: streamId,
+        title: json['title'] is String ? json['title'] as String : 'Live',
+        hostId: hostId,
+        hostName: hostName,
+      ),
+    );
+  }
+
+  void _onLiveEnded(dynamic data) {
+    final json = _map(data);
+    final streamId = json['streamId'];
+    if (streamId is! String) return;
+    _add(
+      LiveEndedEvent(
+        streamId: streamId,
+        reason: json['reason'] is String ? json['reason'] as String : null,
+      ),
+    );
+  }
+
+  void _onLiveViewerCount(dynamic data) {
+    final json = _map(data);
+    final streamId = json['streamId'];
+    final count = json['viewerCount'];
+    if (streamId is! String || count is! num) return;
+    _add(
+      LiveViewerCountChanged(
+        streamId: streamId,
+        viewerCount: count.toInt(),
+      ),
+    );
+  }
+
+  void _onLiveComment(dynamic data) {
+    final json = _map(data);
+    final streamId = json['streamId'];
+    if (streamId is! String) return;
+    final user = json['user'];
+    var userId = json['userId'] is String ? json['userId'] as String : '';
+    var userName = json['userName'] is String ? json['userName'] as String : 'Member';
+    String? photo;
+    if (user is Map) {
+      final userJson = _map(user);
+      if (userJson['id'] is String) userId = userJson['id'] as String;
+      final name = userJson['name'] ?? userJson['displayName'];
+      if (name is String) userName = name;
+      final image = userJson['profileImage'] ?? userJson['photoUrl'];
+      if (image is String) photo = image;
+    }
+    final text = json['text'];
+    final commentId =
+        json['commentId'] ?? json['id'] ?? 'c_${DateTime.now().microsecondsSinceEpoch}';
+    if (text is! String || text.isEmpty) return;
+    final ts = json['timestamp'] ?? json['sentAt'] ?? json['createdAt'];
+    DateTime timestamp = DateTime.now().toUtc();
+    if (ts is String) {
+      timestamp = DateTime.tryParse(ts)?.toUtc() ?? timestamp;
+    }
+    _add(
+      LiveCommentArrived(
+        streamId: streamId,
+        commentId: commentId.toString(),
+        userId: userId,
+        userName: userName,
+        text: text,
+        timestamp: timestamp,
+        userPhotoUrl: photo,
+      ),
+    );
+  }
+
+  void _onLiveCommentRemoved(dynamic data) {
+    final json = _map(data);
+    final streamId = json['streamId'];
+    final commentId = json['commentId'];
+    if (streamId is! String || commentId is! String) return;
+    _add(
+      LiveCommentRemovedEvent(streamId: streamId, commentId: commentId),
+    );
+  }
+
+  void _onLiveReaction(dynamic data) {
+    final json = _map(data);
+    final streamId = json['streamId'];
+    final userId = json['userId'];
+    if (streamId is! String || userId is! String) return;
+    _add(
+      LiveReactionArrived(
+        streamId: streamId,
+        userId: userId,
+        reaction: json['reaction'] is String
+            ? json['reaction'] as String
+            : 'LIKE',
+      ),
+    );
+  }
+
+  void _onLiveGift(dynamic data) {
+    final json = _map(data);
+    final streamId = json['streamId'];
+    if (streamId is! String) return;
+    final sender = json['sender'];
+    var senderName = 'Someone';
+    if (sender is Map) {
+      final s = _map(sender);
+      final name = s['displayName'] ?? s['name'];
+      if (name is String) senderName = name;
+    } else if (json['senderName'] is String) {
+      senderName = json['senderName'] as String;
+    }
+    final gift = json['gift'];
+    var giftName = 'a gift';
+    if (gift is Map) {
+      final g = _map(gift);
+      final name = g['name'] ?? g['title'];
+      if (name is String) giftName = name;
+    } else if (json['giftName'] is String) {
+      giftName = json['giftName'] as String;
+    }
+    final qty = json['quantity'];
+    _add(
+      LiveGiftArrived(
+        streamId: streamId,
+        senderName: senderName,
+        giftName: giftName,
+        quantity: qty is num ? qty.toInt() : 1,
+      ),
+    );
+  }
+
+  void _onLiveKicked(dynamic data) {
+    final streamId = _map(data)['streamId'];
+    if (streamId is! String) return;
+    _add(LiveKicked(streamId: streamId));
+  }
+
+  void _onLiveError(dynamic data) {
+    final json = _map(data);
+    final message = json['message'];
+    if (message is! String || message.isEmpty) return;
+    _add(
+      LiveSocketError(
+        message: message,
+        streamId: json['streamId'] is String
+            ? json['streamId'] as String
+            : null,
+        code: json['code'] is String ? json['code'] as String : null,
+      ),
+    );
   }
 
   void _onMessage(dynamic data) {
@@ -301,7 +548,9 @@ class ApiChatSocket implements ChatSocket {
 
 final chatSocketProvider = Provider<ChatSocket>((ref) {
   final config = ref.watch(appConfigProvider);
-  if (config.usesMockFor(DataFeature.chat) || config.socketBaseUrl.isEmpty) {
+  final realtimeMock = config.usesMockFor(DataFeature.chat) &&
+      config.usesMockFor(DataFeature.live);
+  if (realtimeMock || config.socketBaseUrl.isEmpty) {
     final socket = DisabledChatSocket();
     ref.onDispose(socket.dispose);
     return socket;

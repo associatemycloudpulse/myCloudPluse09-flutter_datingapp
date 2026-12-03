@@ -38,6 +38,9 @@ import '../../features/platform/domain/platform_repository.dart';
 import '../../features/swipes/data/repositories/api_swipe_repository.dart';
 import '../../features/swipes/data/repositories/mock_swipe_repository.dart';
 import '../../features/swipes/domain/repositories/swipe_repository.dart';
+import '../../features/live/data/repositories/api_live_repository.dart';
+import '../../features/live/data/repositories/demo_feed_live_repository.dart';
+import '../../features/live/domain/repositories/live_repository.dart';
 import 'core_providers.dart';
 
 bool _useMock(Ref ref, DataFeature feature) =>
@@ -112,3 +115,12 @@ final platformRepositoryProvider = Provider<PlatformRepository>(
       ? MockPlatformRepository(ref.watch(mockBackendProvider))
       : ApiPlatformRepository(ref.watch(apiClientProvider)),
 );
+
+final liveRepositoryProvider = Provider<LiveRepository>((ref) {
+  final api = ApiLiveRepository(ref.watch(apiClientProvider));
+  // Hybrid/mock live: dummy feed cards, but Go Live uses real Agora API.
+  if (_useMock(ref, DataFeature.live)) {
+    return DemoFeedLiveRepository(api: api);
+  }
+  return api;
+});

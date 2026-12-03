@@ -5,12 +5,17 @@ import '../../dev/mock/mock_account_store.dart';
 import '../../dev/mock/mock_backend.dart';
 import '../../dev/mock/mock_settings.dart';
 import '../network/api_client.dart';
+import '../storage/hidden_conversations_store.dart';
 import '../storage/secure_storage_service.dart';
 
 final tokenStoreProvider = Provider<TokenStore>((ref) => SecureTokenStore());
 
 /// Override in tests to pin "today" (e.g. for age checks).
 final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
+/// Soft-deleted chat watermarks so old history cannot resurrect after hide.
+final hiddenConversationsStoreProvider =
+    FutureProvider<HiddenConversationsStore>((ref) => HiddenConversationsStore.load());
 
 /// Only built when at least one feature uses the API.
 final apiClientProvider = Provider<ApiClient>((ref) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,11 +15,10 @@ import 'firebase_options.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Must be registered before runApp so killed-state data messages are handled.
+  // Register background handler before runApp (required by Firebase).
   if (DefaultFirebaseOptions.isConfigured) {
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   }
-  await PushNotifications.initialize();
 
   final AppConfig config;
   try {
@@ -27,6 +28,7 @@ Future<void> main() async {
     return;
   }
 
+  // Fast local mock store only — never block the first frame on push/FCM.
   MockAccountStore? mockAccounts;
   if (config.usesMockFor(DataFeature.auth)) {
     try {
@@ -43,9 +45,17 @@ Future<void> main() async {
         if (mockAccounts != null)
           mockAccountStoreProvider.overrideWithValue(mockAccounts),
       ],
-      // Failures surface immediately with an explicit retry button.
       retry: (_, _) => null,
       child: const DatingCloudApp(),
     ),
   );
+
+  // Push / FCM after splash is already on screen.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(
+      PushNotifications.initialize().catchError((Object error, StackTrace st) {
+        debugPrint('Push init deferred failure: $error\n$st');
+      }),
+    );
+  });
 }

@@ -42,6 +42,37 @@ class ApiProfileRepository implements ProfileRepository {
       ).toEntity();
 
   @override
+  Future<List<UserProfile>> searchMembers(
+    String query, {
+    int limit = 20,
+  }) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final data = await _client.get(
+      ApiEndpoints.profilesSearch,
+      query: {
+        'q': q,
+        'limit': limit.clamp(1, 50),
+      },
+    );
+    if (data is List) {
+      return [
+        for (final item in data)
+          if (item is Map)
+            UserProfileDto.fromJson(asJson(item, 'profile')).toEntity(),
+      ];
+    }
+    final json = asJson(data);
+    final items = json['items'] ?? json['profiles'] ?? json['users'];
+    if (items is! List) return const [];
+    return [
+      for (final item in items)
+        if (item is Map)
+          UserProfileDto.fromJson(asJson(item, 'profile')).toEntity(),
+    ];
+  }
+
+  @override
   Future<MyProfile> addPhoto(String mediaId) async => MyProfileDto.fromJson(
     asJson(
       await _client.post(ApiEndpoints.profilePhotos, body: {'mediaId': mediaId}),

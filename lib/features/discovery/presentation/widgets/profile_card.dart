@@ -250,17 +250,20 @@ class ProfileDetailsSheet extends StatelessWidget {
     required this.profile,
     this.onBlock,
     this.onReport,
+    this.onMessage,
   });
 
   final UserProfile profile;
   final VoidCallback? onBlock;
   final VoidCallback? onReport;
+  final VoidCallback? onMessage;
 
   static Future<void> show(
     BuildContext context,
     UserProfile profile, {
     VoidCallback? onBlock,
     VoidCallback? onReport,
+    VoidCallback? onMessage,
   }) => showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -269,6 +272,7 @@ class ProfileDetailsSheet extends StatelessWidget {
       profile: profile,
       onBlock: onBlock,
       onReport: onReport,
+      onMessage: onMessage,
     ),
   );
 
@@ -351,6 +355,21 @@ class ProfileDetailsSheet extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.xs),
               child: Text(location, style: muted),
+            ),
+          if (onMessage != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.md),
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                onPressed: () {
+                  Navigator.pop(context);
+                  onMessage!();
+                },
+                icon: const Icon(Icons.chat_bubble_rounded),
+                label: const Text('Send message'),
+              ),
             ),
           if (profile.relationshipGoal case final goal?)
             section(

@@ -41,6 +41,7 @@ enum DataFeature {
   swipes,
   matches,
   chat,
+  live,
   subscriptions,
   store;
 

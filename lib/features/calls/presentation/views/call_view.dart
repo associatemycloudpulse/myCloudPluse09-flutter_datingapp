@@ -6,7 +6,9 @@ import 'package:go_router/go_router.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_spacing.dart';
 import '../../../../core/di/repository_providers.dart';
+import '../../../../core/widgets/modal_sheet_guard.dart';
 import '../../../../core/widgets/profile_avatar.dart';
+import '../../../chat/presentation/viewmodels/conversation_view_model.dart';
 import '../../../store/domain/entities/store.dart';
 import '../../domain/entities/call.dart';
 import '../viewmodels/active_call_controller.dart';
@@ -57,12 +59,17 @@ class CallView extends ConsumerWidget {
       );
     }
 
+    final peer = ref.watch(conversationViewModelProvider(call.conversationId));
+    final peerName =
+        peer.value?.conversation.otherUser.displayName ?? 'Call';
+    final peerPhoto = peer.value?.conversation.otherUser.primaryPhotoUrl;
+
     final isVideo = call.type == CallType.video;
     final title = switch (state.phase) {
       CallPhase.incomingRinging => 'Incoming call',
       CallPhase.outgoingRinging => 'Calling…',
       CallPhase.connecting => 'Connecting…',
-      CallPhase.inCall => 'On call',
+      CallPhase.inCall => state.elapsedLabel,
       CallPhase.ending => 'Ending…',
       CallPhase.idle => 'Call',
     };
@@ -78,6 +85,9 @@ class CallView extends ConsumerWidget {
               remoteUids: state.remoteUids,
               channelName: state.credentials?.channelName,
               cameraOn: state.cameraOn,
+              remoteCameraOn: state.remoteCameraOn,
+              peerName: peerName,
+              peerPhoto: peerPhoto,
             )
           else
             ColoredBox(
@@ -86,16 +96,24 @@ class CallView extends ConsumerWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const ProfileAvatar(name: 'Call', size: 112),
+                    ProfileAvatar(name: peerName, url: peerPhoto, size: 112),
                     const SizedBox(height: AppSpacing.lg),
                     Text(
-                      title,
+                      peerName,
                       style: theme.textTheme.headlineSmall?.copyWith(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    if (state.statusLabel != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: Colors.white70,
+                      ),
+                    ),
+                    if (state.statusLabel != null &&
+                        state.phase != CallPhase.inCall) ...[
                       const SizedBox(height: AppSpacing.sm),
                       Text(
                         state.statusLabel!,
@@ -125,11 +143,26 @@ class CallView extends ConsumerWidget {
                         icon: const Icon(Icons.close, color: Colors.white),
                       ),
                       const Spacer(),
-                      Text(
-                        isVideo ? 'Video' : 'Voice',
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: Colors.white70,
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            isVideo ? 'Video' : 'Voice',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: Colors.white70,
+                            ),
+                          ),
+                          if (state.phase == CallPhase.inCall)
+                            Text(
+                              state.elapsedLabel,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: Colors.white,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
@@ -149,70 +182,17 @@ class CallView extends ConsumerWidget {
                       muted: state.muted,
                       cameraOn: state.cameraOn,
                       showCamera: isVideo,
+                      giftBusy: state.giftBusy,
                       onMute: controller.toggleMute,
                       onCamera: controller.toggleCamera,
                       onSwitchCamera: isVideo ? controller.switchCamera : null,
-                      onGift: () async {
-                        final store = ref.read(storeRepositoryProvider);
-                        final catalog = await store.catalog();
-                        final wallet = await store.wallet();
-                        final gifts = catalog
-                            .where((item) => item.kind == StoreItemKind.gift)
-                            .toList();
-                        if (gifts.isEmpty || !context.mounted) return;
-                        final selected = await showModalBottomSheet<StoreItem>(
-                          context: context,
-                          builder: (sheetContext) => SafeArea(
-                            child: ListView(
-                              shrinkWrap: true,
-                              children: [
-                                const ListTile(
-                                  title: Text('Send a gift'),
-                                  subtitle: Text(
-                                    'Buy with coins first if it is not free.',
-                                  ),
-                                ),
-                                for (final gift in gifts)
-                                  ListTile(
-                                    leading: Text(
-                                      gift.displayGlyph,
-                                      style: const TextStyle(fontSize: 28),
-                                    ),
-                                    title: Text(gift.name),
-                                    subtitle: Text(
-                                      gift.isFreeGift ||
-                                              wallet.ownsGift(gift.id)
-                                          ? 'Ready to send'
-                                          : (gift.priceLabel ??
-                                              '${gift.priceCoins ?? 0} coins'),
-                                    ),
-                                    onTap: () =>
-                                        Navigator.pop(sheetContext, gift),
-                                  ),
-                              ],
+                      onGift: state.giftBusy
+                          ? null
+                          : () => _openGiftSheet(
+                              context,
+                              ref,
+                              controller,
                             ),
-                          ),
-                        );
-                        if (selected == null || !context.mounted) return;
-                        if (!selected.isFreeGift &&
-                            !wallet.ownsGift(selected.id)) {
-                          try {
-                            await store.buyWithCoins(itemId: selected.id);
-                          } catch (_) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Buy coins / this gift in Store first.',
-                                  ),
-                                ),
-                              );
-                            }
-                            return;
-                          }
-                        }
-                        await controller.sendGift(selected.id);
-                      },
                       onHangUp: () async {
                         await controller.hangUp();
                         if (context.mounted && context.canPop()) {
@@ -228,6 +208,72 @@ class CallView extends ConsumerWidget {
       ),
     );
   }
+
+  Future<void> _openGiftSheet(
+    BuildContext context,
+    WidgetRef ref,
+    ActiveCallController controller,
+  ) {
+    return ModalSheetGuard.showOnce(
+      key: 'call_gift_$callId',
+      open: () async {
+        final store = ref.read(storeRepositoryProvider);
+        final catalog = await store.catalog();
+        final wallet = await store.wallet();
+        final gifts = catalog
+            .where((item) => item.kind == StoreItemKind.gift)
+            .toList();
+        if (gifts.isEmpty || !context.mounted) return;
+        final selected = await showModalBottomSheet<StoreItem>(
+          context: context,
+          builder: (sheetContext) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const ListTile(
+                  title: Text('Send a gift'),
+                  subtitle: Text(
+                    'Buy with coins first if it is not free.',
+                  ),
+                ),
+                for (final gift in gifts)
+                  ListTile(
+                    leading: Text(
+                      gift.displayGlyph,
+                      style: const TextStyle(fontSize: 28),
+                    ),
+                    title: Text(gift.name),
+                    subtitle: Text(
+                      gift.isFreeGift || wallet.ownsGift(gift.id)
+                          ? 'Ready to send'
+                          : (gift.priceLabel ??
+                              '${gift.priceCoins ?? 0} coins'),
+                    ),
+                    onTap: () => Navigator.pop(sheetContext, gift),
+                  ),
+              ],
+            ),
+          ),
+        );
+        if (selected == null || !context.mounted) return;
+        if (!selected.isFreeGift && !wallet.ownsGift(selected.id)) {
+          try {
+            await store.buyWithCoins(itemId: selected.id);
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Buy coins / this gift in Store first.'),
+                ),
+              );
+            }
+            return;
+          }
+        }
+        await controller.sendGift(selected.id);
+      },
+    );
+  }
 }
 
 class _VideoStage extends StatelessWidget {
@@ -236,24 +282,32 @@ class _VideoStage extends StatelessWidget {
     required this.remoteUids,
     required this.channelName,
     required this.cameraOn,
+    required this.remoteCameraOn,
+    required this.peerName,
+    required this.peerPhoto,
   });
 
   final RtcEngine? engine;
   final Set<int> remoteUids;
   final String? channelName;
   final bool cameraOn;
+  final bool remoteCameraOn;
+  final String peerName;
+  final String? peerPhoto;
 
   @override
   Widget build(BuildContext context) {
     final rtc = engine;
     if (rtc == null) {
-      return const ColoredBox(color: Color(0xFF121212));
+      return _CameraOffStage(name: peerName, photo: peerPhoto, local: false);
     }
     final remote = remoteUids.isEmpty ? null : remoteUids.first;
+    final showRemoteVideo =
+        remote != null && channelName != null && remoteCameraOn;
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (remote != null && channelName != null)
+        if (showRemoteVideo)
           AgoraVideoView(
             controller: VideoViewController.remote(
               rtcEngine: rtc,
@@ -262,28 +316,72 @@ class _VideoStage extends StatelessWidget {
             ),
           )
         else
-          const ColoredBox(color: Color(0xFF1A1A1A)),
-        if (cameraOn)
-          Align(
-            alignment: Alignment.topRight,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 72, 16, 16),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 110,
-                  height: 160,
-                  child: AgoraVideoView(
-                    controller: VideoViewController(
-                      rtcEngine: rtc,
-                      canvas: const VideoCanvas(uid: 0),
-                    ),
-                  ),
-                ),
+          _CameraOffStage(name: peerName, photo: peerPhoto, local: false),
+        Align(
+          alignment: Alignment.topRight,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 72, 16, 16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                width: 110,
+                height: 160,
+                child: cameraOn
+                    ? AgoraVideoView(
+                        controller: VideoViewController(
+                          rtcEngine: rtc,
+                          canvas: const VideoCanvas(uid: 0),
+                        ),
+                      )
+                    : _CameraOffStage(
+                        name: 'You',
+                        photo: null,
+                        local: true,
+                      ),
               ),
             ),
           ),
+        ),
       ],
+    );
+  }
+}
+
+class _CameraOffStage extends StatelessWidget {
+  const _CameraOffStage({
+    required this.name,
+    required this.photo,
+    required this.local,
+  });
+
+  final String name;
+  final String? photo;
+  final bool local;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xFF1A1A1A),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ProfileAvatar(name: name, url: photo, size: local ? 56 : 96),
+            const SizedBox(height: AppSpacing.sm),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.videocam_off, color: Colors.white70, size: 18),
+                const SizedBox(width: 6),
+                Text(
+                  local ? 'Camera off' : 'Camera off',
+                  style: const TextStyle(color: Colors.white70),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -324,6 +422,7 @@ class _InCallActions extends StatelessWidget {
     required this.onMute,
     required this.onCamera,
     required this.onHangUp,
+    this.giftBusy = false,
     this.onSwitchCamera,
     this.onGift,
   });
@@ -331,6 +430,7 @@ class _InCallActions extends StatelessWidget {
   final bool muted;
   final bool cameraOn;
   final bool showCamera;
+  final bool giftBusy;
   final VoidCallback onMute;
   final VoidCallback onCamera;
   final VoidCallback onHangUp;
@@ -364,9 +464,9 @@ class _InCallActions extends StatelessWidget {
           ),
         if (onGift != null)
           _RoundAction(
-            color: Colors.black,
+            color: giftBusy ? Colors.black54 : Colors.black,
             icon: Icons.card_giftcard,
-            label: 'Gift',
+            label: giftBusy ? 'Sending' : 'Gift',
             onTap: onGift!,
           ),
         _RoundAction(

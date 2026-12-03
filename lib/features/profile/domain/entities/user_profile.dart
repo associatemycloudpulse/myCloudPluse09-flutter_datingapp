@@ -93,11 +93,13 @@ class MyProfile {
     required this.profile,
     required this.preferences,
     this.phoneNumber,
+    this.email,
   });
 
   final UserProfile profile;
   final DatingPreferences preferences;
   final String? phoneNumber;
+  final String? email;
 }
 
 class ProfileUpdate {

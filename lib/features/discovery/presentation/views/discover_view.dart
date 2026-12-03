@@ -5,10 +5,13 @@ import 'package:go_router/go_router.dart';
 import '../../../../app/router/route_names.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_spacing.dart';
+import '../../../../core/errors/failure.dart';
 import '../../../../core/widgets/app_controls.dart';
 import '../../../../core/widgets/async_value_view.dart';
 import '../../../../core/widgets/state_views.dart';
+import '../../../chat/presentation/widgets/chat_filters.dart';
 import '../../../settings/presentation/account_sheets.dart';
+import '../../../subscriptions/presentation/widgets/premium_section.dart';
 import '../../../swipes/domain/entities/swipe.dart';
 import '../viewmodels/discovery_view_model.dart';
 import '../widgets/match_dialog.dart';
@@ -35,6 +38,44 @@ class _DiscoverViewState extends ConsumerState<DiscoverView> {
     final failure = state.actionFailure;
     if (failure != null) {
       final restored = state.failedSwipe;
+      viewModel.clearTransientState();
+      if (failure.code == ErrorCode.subscriptionRequired) {
+        if (!mounted) return;
+        await showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          builder: (_) => const SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.sm,
+                AppSpacing.md,
+                AppSpacing.lg,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Premium required',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  SizedBox(height: AppSpacing.sm),
+                  Text(
+                    'This Discover action needs an active plan. Choose a '
+                    'subscription to continue.',
+                    textAlign: TextAlign.center,
+                  ),
+                  SizedBox(height: AppSpacing.md),
+                  PremiumSection(),
+                ],
+              ),
+            ),
+          ),
+        );
+        return;
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -47,7 +88,6 @@ class _DiscoverViewState extends ConsumerState<DiscoverView> {
             ),
           ),
         );
-      viewModel.clearTransientState();
     }
     final match = state.newMatch;
     if (match != null && previous?.value?.newMatch != match) {
@@ -65,14 +105,19 @@ class _DiscoverViewState extends ConsumerState<DiscoverView> {
     final value = ref.watch(discoveryViewModelProvider);
     final viewModel = ref.read(discoveryViewModelProvider.notifier);
 
+    final background = ref.watch(chatBackgroundThemeProvider);
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            const _Header(),
-            Expanded(child: _body(value, viewModel)),
-          ],
+      body: ChatFilterThemeBackdrop(
+        accent: background.accent,
+        background: background,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              const _Header(),
+              Expanded(child: _body(value, viewModel)),
+            ],
+          ),
         ),
       ),
     );
@@ -93,14 +138,8 @@ class _DiscoverViewState extends ConsumerState<DiscoverView> {
           );
         }
         if (!state.isExhausted) return const LoadingView();
-        return EmptyView(
-          icon: Icons.travel_explore_rounded,
-          title: "You're all caught up",
-          message: 'No new people nearby right now. Check back later.',
-          action: FilledButton(
-            onPressed: () => ref.invalidate(discoveryViewModelProvider),
-            child: const Text('Refresh'),
-          ),
+        return _CaughtUpView(
+          onRefresh: () => ref.invalidate(discoveryViewModelProvider),
         );
       }
       return Padding(
@@ -157,33 +196,143 @@ class _Header extends ConsumerWidget {
   const _Header();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Padding(
-    padding: const EdgeInsets.fromLTRB(
-      AppSpacing.md,
-      AppSpacing.sm,
-      AppSpacing.md,
-      AppSpacing.sm,
-    ),
-    child: Row(
-      children: [
-        const BrandMark(size: 30),
-        const SizedBox(width: AppSpacing.xs + 2),
-        Semantics(
-          header: true,
-          child: Text(
-            'Discover',
-            style: Theme.of(context).textTheme.titleLarge,
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
+      child: Row(
+        children: [
+          const BrandMark(size: 30),
+          const SizedBox(width: AppSpacing.xs + 2),
+          Semantics(
+            header: true,
+            child: Text(
+              'Discover',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
           ),
+          const Spacer(),
+          IconButton(
+            tooltip: 'Likes',
+            onPressed: () => LikesSheet.show(context),
+            icon: const Icon(
+              Icons.favorite_rounded,
+              color: AppColors.primary,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Notifications',
+            onPressed: () => NotificationSettingsSheet.show(context),
+            icon: const Badge(
+              smallSize: 8,
+              child: Icon(Icons.notifications_outlined),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Search by name',
+            onPressed: () => MemberNameSearchSheet.show(context),
+            icon: const Icon(Icons.search_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CaughtUpView extends ConsumerWidget {
+  const _CaughtUpView({required this.onRefresh});
+
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.md,
+          AppSpacing.lg,
+          AppSpacing.xl,
         ),
-        const Spacer(),
-        IconButton(
-          tooltip: 'Likes',
-          onPressed: () => LikesSheet.show(context),
-          icon: const Icon(Icons.favorite_rounded, color: AppColors.primary),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.travel_explore_rounded, size: 56),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              "You're all caught up",
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              'No new people nearby right now. Get Premium to unlock more '
+              'profiles and keep discovering.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            FilledButton(onPressed: onRefresh, child: const Text('Refresh')),
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton.tonal(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                builder: (sheetContext) {
+                  final height = MediaQuery.sizeOf(sheetContext).height * 0.75;
+                  return SizedBox(
+                    height: height,
+                    child: SafeArea(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.md,
+                          AppSpacing.sm,
+                          AppSpacing.md,
+                          AppSpacing.lg,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'See more with Premium',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.sm),
+                            Text(
+                              'Subscription unlocks more people to discover '
+                              'when you’re all caught up.',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            const PremiumSection(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              child: const Text('View subscription plans'),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _ActionBar extends StatelessWidget {

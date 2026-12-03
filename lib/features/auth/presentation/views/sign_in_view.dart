@@ -12,11 +12,13 @@ import '../../../../core/widgets/app_controls.dart';
 import '../../../../dev/mock/mock_auth_defaults.dart';
 import '../../domain/phone_number.dart';
 import '../viewmodels/sign_in_view_model.dart';
+import '../widgets/auth_field_style.dart';
+import '../widgets/auth_provider_buttons.dart';
 
 class SignInView extends ConsumerStatefulWidget {
   const SignInView({super.key});
 
-  /// Flip to `true` to show email + Google buttons again (logic kept).
+  /// Flip to `true` when email / Google sign-in should show again.
   static const showEmailAndGoogleLogin = false;
 
   @override
@@ -29,10 +31,25 @@ class _SignInViewState extends ConsumerState<SignInView> {
   late final _code = TextEditingController(text: _defaults?.otpCode);
   final _email = TextEditingController();
   final _password = TextEditingController();
-  final _displayName = TextEditingController();
-  var _registerMode = false;
-  late String _dialCode =
-      _defaults?.dialCode ?? PhoneNumberRules.dialCodes.first.code;
+  var _obscure = true;
+  late String _countryCode = () {
+    final dial = _defaults?.dialCode ?? PhoneNumberRules.dialCodes.first.code;
+    for (final item in PhoneNumberRules.dialCodes) {
+      if (item.code == dial) return item.countryCode;
+    }
+    return PhoneNumberRules.dialCodes.first.countryCode;
+  }();
+
+  String get _dialCode =>
+      PhoneNumberRules.dialCodes
+          .firstWhere(
+            (item) => item.countryCode == _countryCode,
+            orElse: () => PhoneNumberRules.dialCodes.first,
+          )
+          .code;
+
+  int get _nationalLength =>
+      PhoneNumberRules.findDialCode(_dialCode)?.nationalLength ?? 15;
 
   @override
   void dispose() {
@@ -40,7 +57,6 @@ class _SignInViewState extends ConsumerState<SignInView> {
     _code.dispose();
     _email.dispose();
     _password.dispose();
-    _displayName.dispose();
     super.dispose();
   }
 
@@ -50,258 +66,343 @@ class _SignInViewState extends ConsumerState<SignInView> {
     final viewModel = ref.read(signInViewModelProvider.notifier);
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
+      color: AppColors.textMuted,
     );
     final isOtp = state.step == SignInStep.otp;
     final isEmail = state.step == SignInStep.email;
 
+    ref.listen(signInViewModelProvider, (previous, next) {
+      if (previous == null) return;
+      if (next.otpInputEpoch > previous.otpInputEpoch &&
+          next.step == SignInStep.otp) {
+        _code.clear();
+      }
+      if (next.failure != null &&
+          previous.failure != next.failure &&
+          next.step == SignInStep.otp) {
+        Future<void>.delayed(const Duration(seconds: 3), () {
+          if (!mounted) return;
+          final current = ref.read(signInViewModelProvider);
+          if (identical(current.failure, next.failure)) {
+            ref.read(signInViewModelProvider.notifier).clearFailure();
+          }
+        });
+      }
+    });
+
     return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg - 4,
-            AppSpacing.sm,
-            AppSpacing.lg - 4,
-            AppSpacing.lg,
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFFFE8F1), AppColors.background],
+            stops: [0, 0.38],
           ),
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: RoundIconButton(
-                key: const Key('signIn.back'),
-                icon: Icons.chevron_left_rounded,
-                tooltip: isOtp
-                    ? 'Use a different number'
-                    : isEmail
-                    ? 'Use phone'
-                    : 'Back',
-                onPressed: state.isSubmitting
-                    ? null
-                    : isOtp
-                    ? viewModel.changePhoneNumber
-                    : isEmail
-                    ? viewModel.usePhone
-                    : () => context.canPop()
-                          ? context.pop()
-                          : context.go(RoutePaths.welcome),
-              ),
+        ),
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.sm,
+              AppSpacing.lg,
+              AppSpacing.xl,
             ),
-            const SizedBox(height: AppSpacing.lg - 4),
-            Text(
-              isOtp
-                  ? 'Enter your code'
-                  : isEmail
-                  ? (_registerMode ? 'Create account' : 'Sign in with email')
-                  : 'Can we get your number?',
-              style: theme.textTheme.headlineLarge,
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            if (isEmail) ...[
-              if (_registerMode) ...[
-                TextField(
-                  controller: _displayName,
-                  enabled: !state.isSubmitting,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(hintText: 'Display name'),
-                ),
-                const SizedBox(height: AppSpacing.md),
-              ],
-              TextField(
-                controller: _email,
-                enabled: !state.isSubmitting,
-                keyboardType: TextInputType.emailAddress,
-                autofillHints: const [AutofillHints.email],
-                decoration: const InputDecoration(hintText: 'Email'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: _password,
-                enabled: !state.isSubmitting,
-                obscureText: true,
-                autofillHints: const [AutofillHints.password],
-                decoration: InputDecoration(
-                  hintText: _registerMode
-                      ? 'Password (10+ characters)'
-                      : 'Password',
-                ),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              TextButton(
-                onPressed: state.isSubmitting
-                    ? null
-                    : () => setState(() => _registerMode = !_registerMode),
-                child: Text(
-                  _registerMode
-                      ? 'Already have an account? Sign in'
-                      : 'Need an account? Register',
-                ),
-              ),
-            ] else if (isOtp) ...[
-              Text(
-                'We sent a 6-digit code to ${state.phoneNumber}.',
-                style: theme.textTheme.bodyLarge,
-              ),
-              const SizedBox(height: AppSpacing.xl),
-              _CodeInput(
-                controller: _code,
-                enabled: !state.isSubmitting,
-                onSubmitted: () => viewModel.verifyOtp(_code.text.trim()),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                'Didn’t get anything? No worries, let’s try again.',
-                style: muted,
-              ),
+            children: [
               Align(
                 alignment: Alignment.centerLeft,
-                child: _ResendButton(
-                  key: ValueKey(state.codesSent),
-                  wait: state.resendAfter,
+                child: RoundIconButton(
+                  key: const Key('signIn.back'),
+                  icon: Icons.chevron_left_rounded,
+                  tooltip: isOtp
+                      ? 'Use a different number'
+                      : isEmail
+                      ? 'Back'
+                      : 'Back',
+                  onPressed: state.isSubmitting
+                      ? null
+                      : isOtp
+                      ? viewModel.changePhoneNumber
+                      : isEmail
+                      ? viewModel.usePhone
+                      : () => context.canPop()
+                          ? context.pop()
+                          : context.go(RoutePaths.welcome),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              if (!isOtp && !isEmail) ...[
+                const BrandMark(size: 64, color: AppColors.primary),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Welcome back',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineLarge?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  SignInView.showEmailAndGoogleLogin
+                      ? 'Sign in with your phone, email, or Google.'
+                      : 'Sign in with your phone number.',
+                  textAlign: TextAlign.center,
+                  style: muted,
+                ),
+                const SizedBox(height: AppSpacing.xl),
+              ] else ...[
+                Text(
+                  isOtp
+                      ? 'Enter your code'
+                      : 'Continue with email',
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+              ],
+              if (isEmail) ...[
+                Text(
+                  'Use the email and password for your Dating Cloud account.',
+                  style: muted,
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                TextField(
+                  controller: _email,
                   enabled: !state.isSubmitting,
-                  onResend: viewModel.resendOtp,
-                ),
-              ),
-            ] else ...[
-              const SizedBox(height: AppSpacing.md),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  SizedBox(
-                    width: 112,
-                    child: DropdownButtonFormField<String>(
-                      key: const Key('signIn.dialCode'),
-                      initialValue: _dialCode,
-                      isExpanded: true,
-                      style: theme.textTheme.titleMedium,
-                      decoration: const InputDecoration(),
-                      icon: const Icon(Icons.arrow_drop_down_rounded),
-                      items: [
-                        for (final d in PhoneNumberRules.dialCodes)
-                          DropdownMenuItem(
-                            value: d.code,
-                            child: Text('${d.countryCode} ${d.code}'),
-                          ),
-                      ],
-                      onChanged: state.isSubmitting
-                          ? null
-                          : (value) => setState(() => _dialCode = value!),
-                    ),
+                  style: AuthFieldStyle.value(context),
+                  cursorColor: AppColors.primary,
+                  keyboardType: TextInputType.emailAddress,
+                  autofillHints: const [AutofillHints.email],
+                  decoration: const InputDecoration(
+                    labelText: 'Email',
+                    hintText: 'you@email.com',
+                    prefixIcon: Icon(Icons.mail_outline_rounded),
                   ),
-                  const SizedBox(width: AppSpacing.md - 4),
-                  Expanded(
-                    child: TextField(
-                      key: const Key('signIn.phone'),
-                      controller: _phone,
-                      enabled: !state.isSubmitting,
-                      keyboardType: TextInputType.phone,
-                      style: theme.textTheme.titleMedium,
-                      autofillHints: const [
-                        AutofillHints.telephoneNumberNational,
-                      ],
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[\d\s-]')),
-                      ],
-                      decoration: const InputDecoration(
-                        hintText: 'Mobile number',
+                ),
+                const SizedBox(height: AppSpacing.md),
+                TextField(
+                  controller: _password,
+                  enabled: !state.isSubmitting,
+                  obscureText: _obscure,
+                  style: AuthFieldStyle.value(context),
+                  cursorColor: AppColors.primary,
+                  autofillHints: const [AutofillHints.password],
+                  decoration: InputDecoration(
+                    labelText: 'Password',
+                    prefixIcon: const Icon(Icons.lock_outline_rounded),
+                    suffixIcon: IconButton(
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                      icon: Icon(
+                        _obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
                       ),
-                      onSubmitted: (_) => _sendCode(viewModel),
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                'We’ll text you a code to sign in or create your account. '
-                'Message and data rates may apply. We never show your number '
-                'on your profile.',
-                style: muted,
-              ),
-            ],
-            if (state.failure != null) ...[
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                state.failure!.message,
-                key: const Key('signIn.error'),
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.error,
-                  fontWeight: FontWeight.w600,
                 ),
-              ),
-            ],
-            const SizedBox(height: AppSpacing.xl),
-            FilledButton(
-              key: const Key('signIn.submit'),
-              onPressed: state.isSubmitting
-                  ? null
-                  : () {
-                      if (isOtp) {
-                        viewModel.verifyOtp(_code.text.trim());
-                      } else if (isEmail) {
-                        if (_registerMode) {
-                          viewModel.registerWithEmail(
-                            email: _email.text.trim(),
-                            password: _password.text,
-                            displayName: _displayName.text.trim(),
-                            dateOfBirth: DateTime.utc(2000, 1, 1),
-                          );
-                        } else {
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: state.isSubmitting
+                        ? null
+                        : () => context.push(RoutePaths.forgotPassword),
+                    child: const Text('Forgot password?'),
+                  ),
+                ),
+              ] else if (isOtp) ...[
+                Text(
+                  'We sent a 6-digit code to ${state.phoneNumber}.',
+                  style: theme.textTheme.bodyLarge,
+                ),
+                const SizedBox(height: AppSpacing.xl),
+                _CodeInput(
+                  controller: _code,
+                  enabled: !state.isSubmitting,
+                  onSubmitted: () => viewModel.verifyOtp(_code.text.trim()),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Didn’t get anything? No worries, let’s try again.',
+                  style: muted,
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: _ResendButton(
+                    key: ValueKey(state.codesSent),
+                    wait: state.resendAfter,
+                    enabled: !state.isSubmitting,
+                    onResend: viewModel.resendOtp,
+                  ),
+                ),
+              ] else ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 108,
+                      child: DropdownButtonFormField<String>(
+                        key: const Key('signIn.dialCode'),
+                        initialValue: _countryCode,
+                        isExpanded: true,
+                        style: AuthFieldStyle.dropdown(context),
+                        dropdownColor: AppColors.white,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 14,
+                          ),
+                        ),
+                        icon: const Icon(
+                          Icons.arrow_drop_down_rounded,
+                          color: AppColors.darkGray,
+                        ),
+                        items: [
+                          for (final d in PhoneNumberRules.dialCodes)
+                            DropdownMenuItem(
+                              value: d.countryCode,
+                              child: Text(
+                                d.code,
+                                overflow: TextOverflow.ellipsis,
+                                style: AuthFieldStyle.dropdown(context),
+                              ),
+                            ),
+                        ],
+                        onChanged: state.isSubmitting
+                            ? null
+                            : (value) => setState(() => _countryCode = value!),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: TextField(
+                        key: const Key('signIn.phone'),
+                        controller: _phone,
+                        enabled: !state.isSubmitting,
+                        keyboardType: TextInputType.phone,
+                        style: AuthFieldStyle.value(context),
+                        cursorColor: AppColors.primary,
+                        autofillHints: const [
+                          AutofillHints.telephoneNumberNational,
+                        ],
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(_nationalLength),
+                        ],
+                        decoration: const InputDecoration(
+                          hintText: 'Mobile number',
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 14,
+                          ),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => _sendCode(viewModel),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'We’ll text a code to sign in. Your number stays private.',
+                  style: muted,
+                ),
+              ],
+              if (state.failure != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  state.failure!.message,
+                  key: const Key('signIn.error'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.lg),
+              FilledButton(
+                key: const Key('signIn.submit'),
+                onPressed: state.isSubmitting ||
+                        (!isOtp &&
+                            !isEmail &&
+                            !PhoneNumberRules.isValidNational(
+                              dialCode: _dialCode,
+                              nationalNumber: _phone.text,
+                            ))
+                    ? null
+                    : () {
+                        if (isOtp) {
+                          viewModel.verifyOtp(_code.text.trim());
+                        } else if (isEmail) {
                           viewModel.loginWithEmail(
                             email: _email.text.trim(),
                             password: _password.text,
                           );
+                        } else {
+                          _sendCode(viewModel);
                         }
-                      } else {
-                        _sendCode(viewModel);
-                      }
-                    },
-              child: state.isSubmitting
-                  ? const SizedBox.square(
-                      dimension: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    )
-                  : Text(
-                      isEmail
-                          ? (_registerMode ? 'Register' : 'Sign in')
-                          : 'Next',
+                      },
+                child: state.isSubmitting
+                    ? const SizedBox.square(
+                        dimension: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      )
+                    : Text(
+                        isOtp
+                            ? 'Submit'
+                            : isEmail
+                            ? 'Sign in'
+                            : 'Continue with phone',
+                      ),
+              ),
+              if (!isOtp && !isEmail) ...[
+                if (SignInView.showEmailAndGoogleLogin) ...[
+                  const SizedBox(height: AppSpacing.lg),
+                  const AuthOrDivider(),
+                  const SizedBox(height: AppSpacing.lg),
+                  AuthProviderButton(
+                    key: const Key('signIn.email'),
+                    label: 'Continue with Email',
+                    leading: const EmailGlyph(),
+                    enabled: !state.isSubmitting,
+                    onPressed: viewModel.useEmail,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  AuthProviderButton(
+                    key: const Key('signIn.google'),
+                    label: 'Continue with Google',
+                    leading: const GoogleGlyph(),
+                    enabled: !state.isSubmitting,
+                    onPressed: () => viewModel.socialSignIn('google'),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.xl),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text('New here?', style: muted),
+                    TextButton(
+                      onPressed: state.isSubmitting
+                          ? null
+                          : () => context.push(RoutePaths.signUp),
+                      child: const Text('Create account'),
                     ),
-            ),
-            if (SignInView.showEmailAndGoogleLogin && !isOtp && !isEmail) ...[
-              const SizedBox(height: AppSpacing.md),
-              TextButton(
-                onPressed: state.isSubmitting ? null : viewModel.useEmail,
-                child: const Text('Continue with email'),
-              ),
-              TextButton(
-                onPressed: state.isSubmitting
-                    ? null
-                    : () => viewModel.socialSignIn('google'),
-                child: const Text('Continue with Google'),
-              ),
+                  ],
+                ),
+              ],
+              if (isEmail) ...[
+                const SizedBox(height: AppSpacing.md),
+                TextButton(
+                  onPressed: state.isSubmitting
+                      ? null
+                      : () => context.push(RoutePaths.signUp),
+                  child: const Text('Need an account? Sign up'),
+                ),
+              ],
             ],
-            if (_defaults != null) ...[
-              const SizedBox(height: AppSpacing.lg),
-              // DecoratedBox(
-              //   key: const Key('signIn.mockHint'),
-              //   decoration: BoxDecoration(
-              //     color: theme.colorScheme.surfaceContainerHighest,
-              //     borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-              //   ),
-              //   child: Padding(
-              //     padding: const EdgeInsets.all(AppSpacing.md),
-              //     child: Text(
-              //       'Mock mode — fields are pre-filled. '
-              //       '${_defaults.dialCode} ${_defaults.nationalNumber} opens '
-              //       'the demo account; any other number creates a new account '
-              //       'and goes through onboarding. Code ${_defaults.otpCode} '
-              //       'signs in, 000000 is expired.',
-              //       style: theme.textTheme.bodySmall?.copyWith(
-              //         color: theme.colorScheme.onSurfaceVariant,
-              //       ),
-              //     ),
-              //   ),
-              // ),
-            ],
-          ],
+          ),
         ),
       ),
     );
@@ -311,8 +412,6 @@ class _SignInViewState extends ConsumerState<SignInView> {
       viewModel.requestOtp(dialCode: _dialCode, nationalNumber: _phone.text);
 }
 
-/// Six underlined digit slots backed by one invisible text field, so paste,
-/// SMS autofill and screen readers behave like a normal input.
 class _CodeInput extends StatefulWidget {
   const _CodeInput({
     required this.controller,
@@ -372,7 +471,10 @@ class _CodeInputState extends State<_CodeInput> {
                       ),
                       child: Text(
                         i < code.length ? code[i] : '',
-                        style: theme.textTheme.headlineSmall,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          color: AppColors.darkGray,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                   ),
@@ -399,8 +501,6 @@ class _CodeInputState extends State<_CodeInput> {
             autocorrect: false,
             enableSuggestions: false,
             style: const TextStyle(color: Colors.transparent),
-            // Every border state must be cleared: the app theme draws a
-            // focused underline that would otherwise cut through the boxes.
             decoration: const InputDecoration(
               border: InputBorder.none,
               enabledBorder: InputBorder.none,

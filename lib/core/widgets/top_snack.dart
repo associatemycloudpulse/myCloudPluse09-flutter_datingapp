@@ -1,26 +1,20 @@
 import 'package:flutter/material.dart';
 
-/// Shows a floating snack from the top of the screen (WhatsApp-style alert).
+/// Shows a snackbar without fragile floating margins (safe on rotate / sheets).
 void showTopSnackBar(
   BuildContext context,
   String message, {
   Duration duration = const Duration(seconds: 3),
 }) {
-  final messenger = ScaffoldMessenger.of(context);
-  final height = MediaQuery.sizeOf(context).height;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
         content: Text(message),
-        behavior: SnackBarBehavior.floating,
+        behavior: SnackBarBehavior.fixed,
         duration: duration,
-        margin: EdgeInsets.only(
-          left: 12,
-          right: 12,
-          bottom: height - 120,
-        ),
-        dismissDirection: DismissDirection.up,
       ),
     );
 }

@@ -7,18 +7,45 @@ import '../../../../core/widgets/app_controls.dart';
 import '../../../../core/widgets/state_views.dart';
 import '../viewmodels/session_view_model.dart';
 
-class SplashView extends ConsumerWidget {
+class SplashView extends ConsumerStatefulWidget {
   const SplashView({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SplashView> createState() => _SplashViewState();
+}
+
+class _SplashViewState extends ConsumerState<SplashView> {
+  var _autoRetried = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(
+      sessionViewModelProvider,
+      (previous, next) {
+        if (!next.hasError || next.isLoading || _autoRetried) return;
+        _autoRetried = true;
+        Future<void>.delayed(const Duration(seconds: 2), () {
+          if (!mounted) return;
+          ref.invalidate(sessionViewModelProvider);
+        });
+      },
+      fireImmediately: true,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final session = ref.watch(sessionViewModelProvider);
     if (session.hasError && !session.isLoading) {
       return Scaffold(
         body: SafeArea(
           child: ErrorView(
             error: session.error!,
-            onRetry: () => ref.invalidate(sessionViewModelProvider),
+            onRetry: () {
+              _autoRetried = false;
+              ref.invalidate(sessionViewModelProvider);
+            },
           ),
         ),
       );
